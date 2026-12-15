@@ -1,0 +1,152 @@
+- name: Check group module
+  module_defaults:
+    group/fclairamb.solidping.solidping:
+      url: "{{ solidping_url }}"
+      org: "{{ solidping_org }}"
+      token: "{{ solidping_token }}"
+  vars:
+    slug: "{{ solidping_prefix }}-api"
+    spec: &spec
+      slug: "{{ solidping_prefix }}-api"
+      name: Acme API
+      description: Checks backing the Acme public API
+      sort_order: 1
+  block:
+    - name: Create (check mode)
+      fclairamb.solidping.check_group: *spec
+      check_mode: true
+      register: r
+    - name: Assert a creation is predicted
+      ansible.builtin.assert:
+        that: [r is changed]
+    - name: Nothing was created in check mode
+      fclairamb.solidping.check_group_info:
+        slug: "{{ slug }}"
+      register: r
+    - name: Assert nothing was created
+      ansible.builtin.assert:
+        that: [r.check_groups | length == 0]
+
+    - name: Create
+      fclairamb.solidping.check_group: *spec
+      register: r
+    - name: Assert it was created
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.check_group.slug == slug
+          - r.check_group.name == 'Acme API'
+          - r.check_group.description == 'Checks backing the Acme public API'
+          - r.check_group.sortOrder == 1
+    - name: Store its uid
+      ansible.builtin.set_fact:
+        uid: "{{ r.check_group.uid }}"
+
+    - name: Create again
+      fclairamb.solidping.check_group: *spec
+      register: r
+    - name: Assert it is idempotent
+      ansible.builtin.assert:
+        that: [r is not changed]
+
+    - name: Update (check mode)
+      fclairamb.solidping.check_group:
+        uid: "{{ uid }}"
+        name: Acme public API
+        description: ""
+      check_mode: true
+      diff: true
+      register: r
+    - name: Assert an update is predicted
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.diff.after.name == 'Acme public API'
+          - r.diff.after.description == ''
+
+    - name: Update
+      fclairamb.solidping.check_group:
+        uid: "{{ uid }}"
+        name: Acme public API
+        description: ""
+      register: r
+    - name: Assert it was renamed and its description cleared
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.check_group.name == 'Acme public API'
+          - r.check_group.description == ''
+    - name: Update again
+      fclairamb.solidping.check_group:
+        uid: "{{ uid }}"
+        name: Acme public API
+        description: ""
+      register: r
+    - name: Assert it is idempotent
+      ansible.builtin.assert:
+        that: [r is not changed]
+
+    - name: Try to change sort_order
+      fclairamb.solidping.check_group:
+        uid: "{{ uid }}"
+        sort_order: 2
+      register: r
+      ignore_errors: true
+    - name: Assert it fails with a recreate hint
+      ansible.builtin.assert:
+        that:
+          - r is failed
+          - "'sort_order' in r.msg"
+          - "'create it again' in r.msg"
+
+    - name: Read the group by slug
+      fclairamb.solidping.check_group_info:
+        slug: "{{ slug }}"
+      register: r
+    - name: Assert it is found
+      ansible.builtin.assert:
+        that:
+          - r.check_groups | length == 1
+          - r.check_groups[0].uid == uid
+          - r.check_groups[0].name == 'Acme public API'
+          - r.check_groups[0].sortOrder == 1
+
+    - name: Delete (check mode)
+      fclairamb.solidping.check_group:
+        slug: "{{ slug }}"
+        state: absent
+      check_mode: true
+      register: r
+    - name: Assert a deletion is predicted
+      ansible.builtin.assert:
+        that: [r is changed]
+    - name: Assert it still exists in check mode
+      fclairamb.solidping.check_group_info:
+        slug: "{{ slug }}"
+      register: r
+    - name: Assert the group was not deleted
+      ansible.builtin.assert:
+        that: [r.check_groups | length == 1]
+
+    - name: Delete
+      fclairamb.solidping.check_group:
+        slug: "{{ slug }}"
+        state: absent
+      register: r
+    - name: Assert it was deleted
+      ansible.builtin.assert:
+        that: [r is changed]
+    - name: Delete again
+      fclairamb.solidping.check_group:
+        slug: "{{ slug }}"
+        state: absent
+      register: r
+    - name: Assert the deletion is idempotent
+      ansible.builtin.assert:
+        that: [r is not changed]
+  always:
+    - name: Clean up the check group
+      fclairamb.solidping.check_group:
+        slug: "{{ slug }}"
+        state: absent
+      ignore_errors: true
