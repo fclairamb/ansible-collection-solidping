@@ -211,6 +211,23 @@ class SolidPingAPI(object):
         return page
 
 
+def resolve_user_uid(api, ref):
+    """Uid of an organization member given by email, name or uid."""
+    members = api.list(api.org_path('members'))
+    member = find_one(members, 'email', ref, 'members')
+    if member is None:
+        member = find_one(members, 'name', ref, 'members')
+    if member is None:
+        for member in members:
+            if ref in (member.get('uid'), member.get('userUid')):
+                break
+        else:
+            member = None
+    if member is None:
+        raise SolidPingError('no organization member with the email, name or uid `{0}`'.format(ref), status=404)
+    return member.get('userUid') or member['uid']
+
+
 def find_one(items, key, value, what):
     """The single item whose `key` is `value`, None when there is none."""
     matches = [item for item in items if item.get(key) == value]

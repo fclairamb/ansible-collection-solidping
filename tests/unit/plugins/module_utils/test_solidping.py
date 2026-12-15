@@ -18,6 +18,7 @@ from ansible_collections.fclairamb.solidping.plugins.module_utils.solidping impo
     same_set,
     same_timestamp,
     same_value,
+    resolve_user_uid,
     subset_matches,
 )
 
@@ -105,3 +106,51 @@ def test_format_api_error():
     assert message == 'Validation failed: bad input\n  - period: must be HH:MM:SS (VALIDATION_ERROR, HTTP 400)'
     assert format_api_error(502, 'Bad gateway') == ('HTTP 502: Bad gateway', None)
     assert format_api_error(500, '') == ('HTTP 500', None)
+
+
+class StubAPI(object):
+    def __init__(self, members):
+        self.members = members
+
+    def org_path(self, *segments):
+        return ('org',) + tuple(segments)
+
+    def list(self, path):
+        assert path == ('org', 'members')
+        return self.members
+
+
+MEMBERS = [
+    {'email': 'alice@acme.com', 'name': 'Alice', 'uid': 'u1', 'userUid': 'user1'},
+    {'email': 'bob@acme.com', 'name': 'Bob', 'uid': 'u2'},
+    {'uid': 'u3', 'userUid': 'user3'},
+]
+
+
+def test_resolve_user_uid_by_email():
+    assert resolve_user_uid(StubAPI(MEMBERS), 'alice@acme.com') == 'user1'
+
+
+def test_resolve_user_uid_by_name():
+    assert resolve_user_uid(StubAPI(MEMBERS), 'Bob') == 'u2'
+
+
+def test_resolve_user_uid_by_user_uid():
+    assert resolve_user_uid(StubAPI(MEMBERS), 'user3') == 'user3'
+
+
+def test_resolve_user_uid_by_uid():
+    assert resolve_user_uid(StubAPI(MEMBERS), 'u3') == 'user3'
+
+
+def test_resolve_user_uid_missing():
+    with pytest.raises(SolidPingError) as err:
+        resolve_user_uid(StubAPI(MEMBERS), 'nobody@acme.com')
+    assert err.value.status == 404
+    assert 'no organization member with the email, name or uid' in str(err.value)
+
+
+def test_resolve_user_uid_ambiguous():
+    members = MEMBERS + [{'email': 'alice@acme.com', 'name': 'Alice2', 'uid': 'u4', 'userUid': 'user4'}]
+    with pytest.raises(SolidPingError):
+        resolve_user_uid(StubAPI(members), 'alice@acme.com')
