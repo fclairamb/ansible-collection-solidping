@@ -77,6 +77,19 @@ options:
     description:
       - Show the response-time charts.
     type: bool
+  show_subscriptions:
+    description:
+      - Show the subscription widget (email and RSS/Atom) on the public page.
+      - The server stores the opposite value (V(hidden)); Omitted leaves the server value untouched.
+    type: bool
+    version_added: 0.2.0
+  refresh_interval_seconds:
+    description:
+      - How often the public page refreshes itself, in seconds. V(0) turns the auto-refresh off.
+      - Requires SolidPing 0.69 or later. Omitted leaves the server value untouched.
+    type: int
+    choices: [0, 15, 30, 60, 300]
+    version_added: 0.2.0
   history_period:
     description:
       - History window.
@@ -197,6 +210,8 @@ def main():
         is_default=dict(type='bool'),
         show_availability=dict(type='bool'),
         show_response_time=dict(type='bool'),
+        show_subscriptions=dict(type='bool'),
+        refresh_interval_seconds=dict(type='int', choices=[0, 15, 30, 60, 300]),
         history_period=dict(type='str', choices=['24h', '7d', '30d', '90d']),
         language=dict(type='str'),
         auto_publish=dict(type='bool'),
@@ -241,6 +256,10 @@ def main():
             enabled = body.pop('enabled', None)
             if params['password'] is not None:
                 body['password'] = params['password']
+            if params['show_subscriptions'] is not None:
+                body['settings'] = {'subscriptions': {'hidden': not params['show_subscriptions']}}
+            if params['refresh_interval_seconds'] is not None:
+                body['refreshIntervalSeconds'] = params['refresh_interval_seconds']
             diff = dict(before={}, after=dict((k, v) for k, v in body.items() if k != 'password'))
             if module.check_mode:
                 module.exit_json(changed=True, status_page=diff['after'], diff=diff)
@@ -252,6 +271,17 @@ def main():
         changes = changed_fields(current, desired)
         if 'customDomain' in changes and changes['customDomain'] == '':
             changes['customDomain'] = None
+        # The server stores the subscription widget as the opposite of `show_subscriptions`,
+        # in the `subscriptions` section of `settings`; patching only that section leaves the
+        # other sections (branding, theme, availability) untouched.
+        if params['show_subscriptions'] is not None:
+            subscriptions = (current.get('settings') or {}).get('subscriptions') or {}
+            if params['show_subscriptions'] != (not subscriptions.get('hidden')):
+                changes['settings'] = {'subscriptions': {'hidden': not params['show_subscriptions']}}
+        # `0` (off) is a valid value and must be sent explicitly; omitted means untouched.
+        if params['refresh_interval_seconds'] is not None and \
+                params['refresh_interval_seconds'] != current.get('refreshIntervalSeconds'):
+            changes['refreshIntervalSeconds'] = params['refresh_interval_seconds']
 
         send_password = params['password'] is not None and (
             params['password_update'] == 'always' or not current.get('hasPassword'))
@@ -266,7 +296,11 @@ def main():
             diff['before']['password'] = '********' if current.get('hasPassword') else None
             diff['after']['password'] = '********'
         if module.check_mode:
-            module.exit_json(changed=True, status_page=dict(current, **changes), diff=diff)
+            predicted = dict(current, **changes)
+            if 'settings' in changes:
+                predicted['settings'] = dict((current.get('settings') or {}))
+                predicted['settings'].update(changes['settings'])
+            module.exit_json(changed=True, status_page=predicted, diff=diff)
         updated = api.request('PATCH', api.org_path('status-pages', current['uid']), body)
         module.exit_json(changed=True, status_page=updated, diff=diff)
     except SolidPingError as e:
