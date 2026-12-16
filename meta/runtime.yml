@@ -26,3 +26,5 @@ action_groups:
     - event_feed_info
     - org_parameter
     - org_parameter_info
+    - private_region
+    - private_region_info
