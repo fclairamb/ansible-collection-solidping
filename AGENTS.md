@@ -23,6 +23,7 @@ resources are the reference for what each module manages. Origin: issue fclairam
 | `make sanity` / `make units` | `ansible-test sanity` / `units` |
 | `make test-server` then `make integration` | Integration targets against `ghcr.io/fclairamb/solidping` in test mode (`TARGETS=check` for one) |
 | `make molecule` | The server role in a systemd container (needs Docker) |
+| `make api` / `make coverage` | Download the spec of `SOLIDPING_VERSION` / check the API coverage and list its known gaps |
 | `make build` | Build the Galaxy archive |
 
 ## Rules
@@ -35,6 +36,11 @@ resources are the reference for what each module manages. Origin: issue fclairam
 - Check the API behaviour against a running server before modelling it (what a PATCH clears,
   which keys the server omits when empty). Every module needs an integration target covering
   create, idempotent re-run, update, check mode and delete.
+- API coverage: `api/coverage.yaml` classifies every operation of `api/openapi.yaml` (the spec of
+  `SOLIDPING_VERSION`, bumped by Renovate) as covered, gap or skipped, and maps the request fields
+  of covered operations to options. `scripts/api_coverage.py` (CI job `API coverage`) fails on
+  anything unclassified. A new module or option moves its operations or fields out of `gaps` in
+  the same PR. The Terraform provider keeps the same file: close a gap in both when you can.
 - Keep the module code Python 3.7 compatible (the oldest target of ansible-core 2.17).
 - `ansible-test sanity` must pass with no ignore file. Fix the code, never add `tests/sanity/ignore-*.txt`.
 - Never name a real company in code, tests, examples or docs: use `acme` (`acme.com`, `alice@acme.com`).

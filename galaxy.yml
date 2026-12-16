@@ -25,6 +25,8 @@ build_ignore:
   - .github
   - .gitignore
   - specs
+  - api
+  - scripts
   - tests/output
   - tests/integration/integration_config.yml
   - roles/server/molecule
