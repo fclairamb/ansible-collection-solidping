@@ -142,6 +142,7 @@ status_update:
 from ansible.module_utils.basic import AnsibleModule
 
 from ansible_collections.fclairamb.solidping.plugins.module_utils.solidping import (
+    MAX_PAGES,
     SolidPingAPI,
     SolidPingError,
     diff_of,
@@ -151,6 +152,9 @@ from ansible_collections.fclairamb.solidping.plugins.module_utils.solidping impo
     same_value,
     solidping_argument_spec,
 )
+
+# Page size used when walking the offset-paginated status update list.
+UPDATE_PAGE_SIZE = 200
 
 # Clearable fields: `""` on the option means "clear" (a JSON null on the wire),
 # an omitted option means "leave the server value untouched".
@@ -170,8 +174,28 @@ def find_update(api, params):
     if params['title'] is None:
         return None, None
     page = api.resolve_status_page(params['status_page'])
-    items = api.list(api.org_path('status-updates'), query={'statusPage': page['uid']})
+    items = list_page_updates(api, page['uid'])
     return find_one(items, 'title', params['title'], 'status updates'), page['uid']
+
+
+def list_page_updates(api, page_uid):
+    """Every update of a status page.
+
+    GET /status-updates uses offset pagination (default limit 50, max 200) and
+    returns no cursor, so unlike `api.list` (cursor pagination) the pages must
+    be walked by offset.
+    """
+    path = api.org_path('status-updates')
+    items = []
+    offset = 0
+    for dummy in range(MAX_PAGES):
+        page = api.request('GET', path, query={'statusPage': page_uid, 'limit': UPDATE_PAGE_SIZE, 'offset': offset}) or {}
+        data = page.get('data') or []
+        items.extend(data)
+        if len(data) < UPDATE_PAGE_SIZE:
+            return items
+        offset += len(data)
+    raise SolidPingError('GET {0}: more than {1} pages'.format(path, MAX_PAGES))
 
 
 def clearable_changes(api_params, current, changes):
