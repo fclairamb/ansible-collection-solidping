@@ -35,9 +35,9 @@ options:
     type: str
   name:
     description:
-      - Name of the schedule. Required to create a schedule. Finds the schedule when O(uid) is not set.
+      - Name of the schedule. Required to create a schedule (when the schedule is not found by
+        O(uid)); finds the schedule when O(uid) is not set.
     type: str
-    required: true
   description:
     description:
       - What the schedule rotates for. An empty string clears it.
@@ -198,7 +198,7 @@ def create_body(params, roster):
     return body
 
 
-def update_body(params, roster, rotation_type):
+def update_body(params, roster):
     """The desired fields of an update: O(handoff_weekday) only when the task sets it."""
     body = {
         'name': params['name'],
@@ -209,7 +209,6 @@ def update_body(params, roster, rotation_type):
     }
     if params['handoff_weekday'] is not None:
         body['handoffWeekday'] = params['handoff_weekday']
-    validate(params, rotation_type)
     return body
 
 
@@ -217,7 +216,7 @@ def main():
     argument_spec = dict(
         state=dict(type='str', default='present', choices=['present', 'absent']),
         uid=dict(type='str'),
-        name=dict(type='str', required=True),
+        name=dict(type='str'),
         description=dict(type='str'),
         timezone=dict(type='str'),
         rotation_type=dict(type='str', choices=['daily', 'weekly']),
@@ -250,7 +249,15 @@ def main():
 
         roster = desired_roster(api, params['user_uids'])
 
+        # Validations run before any write, on create, replacement and update alike. When the
+        # task targets the schedule by uid, the rotation type may be omitted: the current one
+        # then rules whether handoff_weekday is allowed.
+        rotation_type = params['rotation_type'] or (current.get('rotationType') if current else None)
+        validate(params, rotation_type)
+
         if current is None:
+            if params['name'] is None:
+                module.fail_json(msg='creating a schedule needs: name')
             body = create_body(params, roster)
             diff = dict(before={}, after=dict(body))
             if module.check_mode:
@@ -273,7 +280,7 @@ def main():
             schedule = api.request('POST', api.org_path('on-call-schedules'), body)
             module.exit_json(changed=True, on_call_schedule=schedule, diff=diff)
 
-        body = update_body(params, roster, params['rotation_type'])
+        body = update_body(params, roster)
         changes = changed_fields(current, body, {'startAt': same_timestamp})
         if roster is not None and not same_value(roster, current.get('userUids')):
             changes['userUids'] = roster

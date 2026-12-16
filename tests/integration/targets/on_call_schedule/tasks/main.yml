@@ -120,6 +120,67 @@
           - r.on_call_schedule.userUids | default([]) | length == 0
           - r2 is not changed
 
+    - name: Record the uid
+      ansible.builtin.set_fact:
+        schedule_uid: "{{ r2.on_call_schedule.uid }}"
+
+    - name: Update by uid only (no name)
+      fclairamb.solidping.on_call_schedule:
+        uid: "{{ schedule_uid }}"
+        description: First-line support
+        timezone: Europe/Paris
+        rotation_type: daily
+        handoff_time: "10:15"
+        start_at: "2030-01-07T09:30:00+01:00"
+      register: r_uid
+    - name: Assert the uid-only lookup finds and matches the schedule
+      ansible.builtin.assert:
+        that: [r_uid is not changed]
+
+    - name: Creating by uid only (the schedule exists, so no name needed) is still refused when it does not
+      fclairamb.solidping.on_call_schedule:
+        uid: "00000000-0000-0000-0000-000000000000"
+        timezone: Europe/Paris
+        rotation_type: daily
+        handoff_time: "09:30"
+        start_at: "2030-01-07T09:30:00+01:00"
+      register: r_no_name
+      ignore_errors: true
+    - name: Assert the nameless create was refused at plan time
+      ansible.builtin.assert:
+        that:
+          - r_no_name is failed
+          - "'creating a schedule needs: name' in r_no_name.msg"
+
+    - name: Clear the description
+      fclairamb.solidping.on_call_schedule:
+        uid: "{{ schedule_uid }}"
+        description: ""
+        timezone: Europe/Paris
+        rotation_type: daily
+        handoff_time: "10:15"
+        start_at: "2030-01-07T09:30:00+01:00"
+      register: r_desc
+    - name: Restore the description
+      fclairamb.solidping.on_call_schedule:
+        uid: "{{ schedule_uid }}"
+        description: First-line support
+        timezone: Europe/Paris
+        rotation_type: daily
+        handoff_time: "10:15"
+        start_at: "2030-01-07T09:30:00+01:00"
+      register: r_desc2
+    - name: Assert the description was cleared and restored
+      ansible.builtin.assert:
+        that:
+          - r_desc is changed
+          - not (r_desc.on_call_schedule.description | default(''))
+          - r_desc2 is changed
+          - r_desc2.on_call_schedule.description == 'First-line support'
+
+    # An ordered multi-user roster cannot be tested here: the shared test server has a single
+    # seeded member, and the API rejects the same user twice (UNIQUE constraint on the roster).
+
     - name: Read it back
       fclairamb.solidping.on_call_schedule_info:
         name: "{{ name }}"
@@ -147,6 +208,21 @@
         start_at: "2030-01-07T09:30:00+01:00"
         user_uids: ["{{ member }}"]
       register: r
+    - name: Omit the weekday (the server value is kept)
+      fclairamb.solidping.on_call_schedule:
+        uid: "{{ r.on_call_schedule.uid }}"
+        timezone: Europe/Paris
+        rotation_type: weekly
+        handoff_time: "09:00"
+        start_at: "2030-01-07T09:30:00+01:00"
+        user_uids: ["{{ member }}"]
+      register: r_wd
+    - name: Assert the weekday is kept
+      ansible.builtin.assert:
+        that:
+          - r_wd is not changed
+          - r_wd.on_call_schedule.handoffWeekday == 0
+
     - name: Switch back (and replaced again)
       fclairamb.solidping.on_call_schedule:
         uid: "{{ r.on_call_schedule.uid }}"
@@ -167,6 +243,37 @@
           - "'rotation_type is immutable' in r.warnings[0]"
           - r2 is changed
           - r2.on_call_schedule.uid != r.on_call_schedule.uid
+
+    - name: Record the current uid (the schedule was replaced)
+      ansible.builtin.set_fact:
+        schedule_uid: "{{ r2.on_call_schedule.uid }}"
+
+    - name: A weekday on a daily rotation is refused at plan time
+      fclairamb.solidping.on_call_schedule:
+        uid: "{{ schedule_uid }}"
+        timezone: Europe/Paris
+        rotation_type: daily
+        handoff_time: "09:00"
+        handoff_weekday: 0
+        start_at: "2030-01-07T09:30:00+01:00"
+      register: r_bad_wd
+      ignore_errors: true
+    - name: A bad handoff_time is refused at plan time
+      fclairamb.solidping.on_call_schedule:
+        uid: "{{ schedule_uid }}"
+        timezone: Europe/Paris
+        rotation_type: daily
+        handoff_time: "24:00"
+        start_at: "2030-01-07T09:30:00+01:00"
+      register: r_bad_time
+      ignore_errors: true
+    - name: Assert the validations were refused before any write
+      ansible.builtin.assert:
+        that:
+          - r_bad_wd is failed
+          - "'only allowed for a weekly rotation' in r_bad_wd.msg"
+          - r_bad_time is failed
+          - "'handoff_time must be a 24h HH:MM time' in r_bad_time.msg"
 
     - name: Delete
       fclairamb.solidping.on_call_schedule:
