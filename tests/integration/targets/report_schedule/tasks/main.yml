@@ -1,0 +1,228 @@
+---
+- name: Report schedule module
+  module_defaults:
+    group/fclairamb.solidping.solidping:
+      url: "{{ solidping_url }}"
+      org: "{{ solidping_org }}"
+      token: "{{ solidping_token }}"
+  vars:
+    name: "{{ solidping_prefix }} report"
+    group_slug: "{{ solidping_prefix }}-group"
+  block:
+    - name: A check covered by the report
+      fclairamb.solidping.check:
+        slug: "{{ solidping_prefix }}-db"
+        type: tcp
+        config:
+          host: db.acme.com
+          port: 5432
+
+    - name: A check group covered by the report
+      ansible.builtin.uri:
+        url: "{{ solidping_url }}/api/v1/orgs/{{ solidping_org }}/check-groups"
+        method: POST
+        use_netrc: false
+        headers:
+          Authorization: "Bearer {{ solidping_token }}"
+        body_format: json
+        body:
+          name: "{{ name }} group"
+          slug: "{{ group_slug }}"
+        status_code: 201
+      register: group_create
+
+    - name: Create (check mode)
+      fclairamb.solidping.report_schedule:
+        name: "{{ name }}"
+        frequency: weekly
+        timezone: Europe/Paris
+        recipients:
+          - alice@acme.com
+          - bob@acme.com
+        check_uids:
+          - "{{ solidping_prefix }}-db"
+      check_mode: true
+      register: r
+    - name: Create
+      fclairamb.solidping.report_schedule:
+        name: "{{ name }}"
+        frequency: weekly
+        timezone: Europe/Paris
+        recipients:
+          - alice@acme.com
+          - bob@acme.com
+        check_uids:
+          - "{{ solidping_prefix }}-db"
+      register: r2
+    - name: Create again
+      fclairamb.solidping.report_schedule:
+        name: "{{ name }}"
+        frequency: weekly
+        timezone: Europe/Paris
+        recipients:
+          - alice@acme.com
+          - bob@acme.com
+        check_uids:
+          - "{{ solidping_prefix }}-db"
+      register: r3
+    - name: Assert creation is idempotent
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.diff.after.name == name
+          - r2 is changed
+          - r2.report_schedule.uid is defined
+          - r2.report_schedule.recipients == '********'
+          - r2.report_schedule.checkUids | length == 1
+          - r3 is not changed
+
+    - name: Read it
+      fclairamb.solidping.report_schedule_info:
+        name: "{{ name }}"
+      register: r
+    - name: Assert it reads back
+      ansible.builtin.assert:
+        that:
+          - r.report_schedules | length == 1
+          - r.report_schedules[0].frequency == 'weekly'
+          - r.report_schedules[0].timezone == 'Europe/Paris'
+          - r.report_schedules[0].recipients | length == 2
+          - r.report_schedules[0].checkUids | length == 1
+
+    - name: Update (check mode)
+      fclairamb.solidping.report_schedule:
+        name: "{{ name }}"
+        frequency: monthly
+        check_group_uids:
+          - "{{ group_slug }}"
+      check_mode: true
+      register: r
+    - name: Update
+      fclairamb.solidping.report_schedule:
+        name: "{{ name }}"
+        frequency: monthly
+        check_group_uids:
+          - "{{ group_slug }}"
+      register: r2
+    - name: Update again
+      fclairamb.solidping.report_schedule:
+        name: "{{ name }}"
+        frequency: monthly
+        check_group_uids:
+          - "{{ group_slug }}"
+      register: r3
+    - name: Assert the updates
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.diff.after.frequency == 'monthly'
+          - r2 is changed
+          - r2.report_schedule.frequency == 'monthly'
+          - r2.report_schedule.checkGroupUids | length == 1
+          - r2.report_schedule.checkUids | length == 1
+          - r3 is not changed
+
+    - name: Clear the recipients
+      fclairamb.solidping.report_schedule:
+        name: "{{ name }}"
+        recipients: []
+      register: r
+    - name: Clear the check uids
+      fclairamb.solidping.report_schedule:
+        name: "{{ name }}"
+        check_uids: []
+      register: r2
+    - name: Assert the lists are cleared
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r2 is changed
+          - r2.report_schedule.checkUids | length == 0
+
+    - name: Read it again
+      fclairamb.solidping.report_schedule_info:
+        name: "{{ name }}"
+      register: r
+    - name: Assert the lists read back empty (org-wide report)
+      ansible.builtin.assert:
+        that:
+          - r.report_schedules[0].recipients | length == 0
+          - r.report_schedules[0].checkUids | length == 0
+          - r.report_schedules[0].checkGroupUids | length == 1
+
+    - name: Set the include_slos and enabled flags
+      fclairamb.solidping.report_schedule:
+        name: "{{ name }}"
+        include_slos: false
+        enabled: false
+      register: r
+    - name: Assert the flags are set
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - not r.report_schedule.includeSlos
+          - not r.report_schedule.enabled
+
+    - name: Refuse a bad email address
+      fclairamb.solidping.report_schedule:
+        name: "{{ name }}"
+        recipients: [not-an-email]
+      register: r
+      ignore_errors: true
+    - name: Assert it failed client-side
+      ansible.builtin.assert:
+        that:
+          - r is failed
+          - "'email' in r.msg"
+
+    - name: Delete (check mode)
+      fclairamb.solidping.report_schedule:
+        name: "{{ name }}"
+        state: absent
+      check_mode: true
+      register: r
+    - name: Delete
+      fclairamb.solidping.report_schedule:
+        name: "{{ name }}"
+        state: absent
+      register: r2
+    - name: Delete again
+      fclairamb.solidping.report_schedule:
+        name: "{{ name }}"
+        state: absent
+      register: r3
+    - name: Assert deletion is idempotent
+      ansible.builtin.assert:
+        that: [r is changed, r2 is changed, r3 is not changed]
+
+    - name: It is gone
+      fclairamb.solidping.report_schedule_info:
+        name: "{{ name }}"
+      register: r
+    - name: Assert nothing reads back
+      ansible.builtin.assert:
+        that: [r.report_schedules | length == 0]
+  always:
+    - name: Delete the schedule
+      fclairamb.solidping.report_schedule:
+        url: "{{ solidping_url }}"
+        org: "{{ solidping_org }}"
+        token: "{{ solidping_token }}"
+        name: "{{ name }}"
+        state: absent
+    - name: Delete the check group
+      ansible.builtin.uri:
+        url: "{{ solidping_url }}/api/v1/orgs/{{ solidping_org }}/check-groups/{{ group_slug }}"
+        method: DELETE
+        use_netrc: false
+        headers:
+          Authorization: "Bearer {{ solidping_token }}"
+        status_code: [204, 404]
+      when: group_create is succeeded
+    - name: Delete the check
+      fclairamb.solidping.check:
+        url: "{{ solidping_url }}"
+        org: "{{ solidping_org }}"
+        token: "{{ solidping_token }}"
+        slug: "{{ solidping_prefix }}-db"
+        state: absent

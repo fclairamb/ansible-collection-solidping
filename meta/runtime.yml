@@ -18,3 +18,5 @@ action_groups:
     - status_update_info
     - slo
     - slo_info
+    - report_schedule
+    - report_schedule_info
