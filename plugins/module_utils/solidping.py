@@ -203,12 +203,39 @@ class SolidPingAPI(object):
                 return group['uid']
         raise SolidPingError('no check group with the uid or slug `{0}`'.format(ref), status=404)
 
+    def resolve_on_call_schedule_uid(self, ref):
+        """Uid of an on-call schedule given by uid or name."""
+        schedule = self.get_or_none(self.org_path('on-call-schedules', ref))
+        if schedule is not None and schedule.get('uid'):
+            return schedule['uid']
+        schedule = find_one(self.list(self.org_path('on-call-schedules')), 'name', ref, 'on-call schedules')
+        if schedule is None:
+            raise SolidPingError('no on-call schedule with the uid or name `{0}`'.format(ref), status=404)
+        return schedule['uid']
+
     def resolve_status_page(self, ref):
         """The status page given by uid or slug."""
         page = self.get_or_none(self.org_path('status-pages', ref))
         if page is None:
             raise SolidPingError('no status page with the uid or slug `{0}`'.format(ref), status=404)
         return page
+
+
+def resolve_user_uid(api, ref):
+    """Uid of an organization member given by email, name or uid."""
+    members = api.list(api.org_path('members'))
+    member = find_one(members, 'email', ref, 'members')
+    if member is None:
+        member = find_one(members, 'name', ref, 'members')
+    if member is None:
+        for member in members:
+            if member.get('userUid') == ref:
+                break
+        else:
+            member = None
+    if member is None:
+        raise SolidPingError('no organization member with the email, name or uid `{0}`'.format(ref), status=404)
+    return member['userUid']
 
 
 def find_one(items, key, value, what):

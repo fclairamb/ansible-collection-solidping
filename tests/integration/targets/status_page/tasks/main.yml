@@ -30,6 +30,14 @@
         name: Acme status
         history_period: 30d
       register: r2
+    - name: Assert the seeded section was removed
+      fclairamb.solidping.status_page_section_info:
+        status_page: "{{ page }}"
+      register: r_sections
+    - name: Assert the page holds no section
+      ansible.builtin.assert:
+        that:
+          - r_sections.status_page_sections == []
     - name: Create the page again
       fclairamb.solidping.status_page:
         slug: "{{ page }}"
@@ -184,6 +192,104 @@
         that:
           - r.status_pages | length == 1
           - r.status_pages[0].description == 'Live status'
+
+    - name: Hide the subscription widget (check mode)
+      fclairamb.solidping.status_page:
+        slug: "{{ page }}"
+        show_subscriptions: false
+      check_mode: true
+      register: r
+    - name: Hide the subscription widget
+      fclairamb.solidping.status_page:
+        slug: "{{ page }}"
+        show_subscriptions: false
+      register: r2
+    - name: Hide the subscription widget again
+      fclairamb.solidping.status_page:
+        slug: "{{ page }}"
+        show_subscriptions: false
+      register: r3
+    - name: Assert the subscription toggle works
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.diff.after.settings.subscriptions.hidden == true
+          - r2 is changed
+          - r2.status_page.settings.subscriptions.hidden == true
+          - r3 is not changed
+
+    - name: Show the subscription widget again
+      fclairamb.solidping.status_page:
+        slug: "{{ page }}"
+        show_subscriptions: true
+      register: r
+    - name: Assert the widget is shown again
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.status_page.settings.subscriptions.hidden | default(false) == false
+
+    - name: Set the refresh interval (check mode)
+      fclairamb.solidping.status_page:
+        slug: "{{ page }}"
+        refresh_interval_seconds: 60
+      check_mode: true
+      register: r
+    - name: Set the refresh interval
+      fclairamb.solidping.status_page:
+        slug: "{{ page }}"
+        refresh_interval_seconds: 60
+      register: r2
+    - name: Set the refresh interval again
+      fclairamb.solidping.status_page:
+        slug: "{{ page }}"
+        refresh_interval_seconds: 60
+      register: r3
+    - name: Assert the refresh interval works
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.diff.after.refreshIntervalSeconds == 60
+          - r2 is changed
+          - r2.status_page.refreshIntervalSeconds == 60
+          - r3 is not changed
+
+    - name: Turn the refresh interval off
+      fclairamb.solidping.status_page:
+        slug: "{{ page }}"
+        refresh_interval_seconds: 0
+      register: r
+    - name: Turn the refresh interval off again
+      fclairamb.solidping.status_page:
+        slug: "{{ page }}"
+        refresh_interval_seconds: 0
+      register: r2
+    - name: Assert zero is a valid refresh interval
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.status_page.refreshIntervalSeconds == 0
+          - r2 is not changed
+
+    - name: Change both settings at once
+      fclairamb.solidping.status_page:
+        slug: "{{ page }}"
+        show_subscriptions: false
+        refresh_interval_seconds: 15
+      register: r
+    - name: Change both settings again
+      fclairamb.solidping.status_page:
+        slug: "{{ page }}"
+        show_subscriptions: false
+        refresh_interval_seconds: 15
+      register: r2
+    - name: Assert both settings change in one run
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.status_page.settings.subscriptions.hidden == true
+          - r.status_page.refreshIntervalSeconds == 15
+          - r2 is not changed
   always:
     - name: Delete the page
       fclairamb.solidping.status_page:

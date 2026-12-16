@@ -14,6 +14,10 @@ version_added: 0.1.0
 description:
   - Create, update or delete a status page. Its sections are managed with M(fclairamb.solidping.status_page_section).
   - The page is identified by O(slug), or by O(uid) to rename its slug.
+  - SolidPing seeds every new page with an empty "Services" section; after creating
+    the page, this module removes that seeded section so a managed page holds only
+    the sections declared with M(fclairamb.solidping.status_page_section). If the
+    seeded section cannot be removed, the module warns but the page stays created.
 author:
   - Florent Clairambault (@fclairamb)
 extends_documentation_fragment:
@@ -77,6 +81,19 @@ options:
     description:
       - Show the response-time charts.
     type: bool
+  show_subscriptions:
+    description:
+      - Show the subscription widget (email and RSS/Atom) on the public page.
+      - The server stores the opposite value (V(hidden)); Omitted leaves the server value untouched.
+    type: bool
+    version_added: 0.2.0
+  refresh_interval_seconds:
+    description:
+      - How often the public page refreshes itself, in seconds. V(0) turns the auto-refresh off.
+      - Requires SolidPing 0.69 or later. Omitted leaves the server value untouched.
+    type: int
+    choices: [0, 15, 30, 60, 300]
+    version_added: 0.2.0
   history_period:
     description:
       - History window.
@@ -140,6 +157,8 @@ status_page:
   description:
     - The status page as the server returns it. In check mode, the predicted page.
     - Empty when O(state=absent).
+    - On creation, the seeded "Services" section has been removed (a warning is
+      emitted if that cleanup failed).
   returned: always
   type: dict
   sample:
@@ -183,6 +202,24 @@ FIELDS = (
 )
 
 
+def remove_seeded_sections(module, api, page_uid):
+    """Delete the sections the server seeds a new page with (an empty "Services" section).
+
+    The page is already created, so a failure here must not fail the task: warn instead.
+    """
+    try:
+        sections = api.list(api.org_path('status-pages', page_uid, 'sections'))
+    except SolidPingError as e:
+        module.warn('the status page was created, but its seeded section could not be removed: {0}'.format(e))
+        return
+    for section in sections:
+        try:
+            api.delete(api.org_path('status-pages', page_uid, 'sections', section['uid']))
+        except SolidPingError as e:
+            if e.status != 404:
+                module.warn('the status page was created, but its seeded section could not be removed: {0}'.format(e))
+
+
 def main():
     argument_spec = dict(
         state=dict(type='str', default='present', choices=['present', 'absent']),
@@ -197,6 +234,8 @@ def main():
         is_default=dict(type='bool'),
         show_availability=dict(type='bool'),
         show_response_time=dict(type='bool'),
+        show_subscriptions=dict(type='bool'),
+        refresh_interval_seconds=dict(type='int', choices=[0, 15, 30, 60, 300]),
         history_period=dict(type='str', choices=['24h', '7d', '30d', '90d']),
         language=dict(type='str'),
         auto_publish=dict(type='bool'),
@@ -241,17 +280,33 @@ def main():
             enabled = body.pop('enabled', None)
             if params['password'] is not None:
                 body['password'] = params['password']
+            if params['show_subscriptions'] is not None:
+                body['settings'] = {'subscriptions': {'hidden': not params['show_subscriptions']}}
+            if params['refresh_interval_seconds'] is not None:
+                body['refreshIntervalSeconds'] = params['refresh_interval_seconds']
             diff = dict(before={}, after=dict((k, v) for k, v in body.items() if k != 'password'))
             if module.check_mode:
                 module.exit_json(changed=True, status_page=diff['after'], diff=diff)
             created = api.request('POST', api.org_path('status-pages'), body)
             if enabled is False and created.get('enabled') is not False:
                 created = api.request('PATCH', api.org_path('status-pages', created['uid']), {'enabled': False})
+            remove_seeded_sections(module, api, created['uid'])
             module.exit_json(changed=True, status_page=created, diff=diff)
 
         changes = changed_fields(current, desired)
         if 'customDomain' in changes and changes['customDomain'] == '':
             changes['customDomain'] = None
+        # The server stores the subscription widget as the opposite of `show_subscriptions`,
+        # in the `subscriptions` section of `settings`; patching only that section leaves the
+        # other sections (branding, theme, availability) untouched.
+        if params['show_subscriptions'] is not None:
+            subscriptions = (current.get('settings') or {}).get('subscriptions') or {}
+            if params['show_subscriptions'] != (not subscriptions.get('hidden')):
+                changes['settings'] = {'subscriptions': {'hidden': not params['show_subscriptions']}}
+        # `0` (off) is a valid value and must be sent explicitly; omitted means untouched.
+        if params['refresh_interval_seconds'] is not None and \
+                params['refresh_interval_seconds'] != current.get('refreshIntervalSeconds'):
+            changes['refreshIntervalSeconds'] = params['refresh_interval_seconds']
 
         send_password = params['password'] is not None and (
             params['password_update'] == 'always' or not current.get('hasPassword'))
@@ -266,7 +321,11 @@ def main():
             diff['before']['password'] = '********' if current.get('hasPassword') else None
             diff['after']['password'] = '********'
         if module.check_mode:
-            module.exit_json(changed=True, status_page=dict(current, **changes), diff=diff)
+            predicted = dict(current, **changes)
+            if 'settings' in changes:
+                predicted['settings'] = dict((current.get('settings') or {}))
+                predicted['settings'].update(changes['settings'])
+            module.exit_json(changed=True, status_page=predicted, diff=diff)
         updated = api.request('PATCH', api.org_path('status-pages', current['uid']), body)
         module.exit_json(changed=True, status_page=updated, diff=diff)
     except SolidPingError as e:

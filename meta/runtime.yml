@@ -12,3 +12,27 @@ action_groups:
     - status_page_section_info
     - maintenance_window
     - maintenance_window_info
+    - check_group
+    - check_group_info
+    - status_update
+    - status_update_info
+    - slo
+    - slo_info
+    - report_schedule
+    - report_schedule_info
+    - severity
+    - severity_info
+    - event_feed
+    - event_feed_info
+    - org_parameter
+    - org_parameter_info
+    - private_region
+    - private_region_info
+    - escalation_policy
+    - escalation_policy_info
+    - on_call_schedule
+    - on_call_schedule_info
+    - on_call_schedule_override
+    - on_call_schedule_override_info
+    - team
+    - team_info

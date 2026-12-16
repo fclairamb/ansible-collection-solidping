@@ -1,0 +1,279 @@
+- name: Escalation policy module
+  module_defaults:
+    group/fclairamb.solidping.solidping:
+      url: "{{ solidping_url }}"
+      org: "{{ solidping_org }}"
+      token: "{{ solidping_token }}"
+  vars:
+    name: "{{ solidping_prefix }} escalation"
+    uri_headers:
+      Authorization: "Bearer {{ solidping_token }}"
+    uri_base: "{{ solidping_url }}/api/v1/orgs/{{ solidping_org }}"
+  block:
+    # A schedule and a connection to reference as step targets. The on-call schedule module
+    # is not part of this target, so the schedule is created over the API directly.
+    - name: Create an on-call schedule to reference
+      ansible.builtin.uri:
+        url: "{{ uri_base }}/on-call-schedules"
+        method: POST
+        headers: "{{ uri_headers }}"
+        body_format: json
+        body:
+          name: "{{ solidping_prefix }} schedule"
+          timezone: Europe/Paris
+          rotationType: daily
+          handoffTime: "09:00"
+          startAt: "2030-01-01T09:00:00Z"
+        status_code: [200, 201]
+      register: schedule
+
+    - name: Create a webhook channel to reference
+      fclairamb.solidping.notification_channel:
+        name: "{{ solidping_prefix }} hook"
+        type: webhook
+        settings:
+          url: https://hooks.acme.com/solidping
+      register: channel
+
+    - name: Create (check mode)
+      fclairamb.solidping.escalation_policy:
+        name: "{{ name }}"
+        description: Two passes
+        repeat_max: 1
+        repeat_after_seconds: 600
+        steps:
+          - delay_seconds: 0
+            targets:
+              - type: user
+                target_uid: test@test.com
+          - delay_seconds: 300
+            targets:
+              - type: all_admins
+      check_mode: true
+      register: r
+
+    - name: Create
+      fclairamb.solidping.escalation_policy:
+        name: "{{ name }}"
+        description: Two passes
+        repeat_max: 1
+        repeat_after_seconds: 600
+        steps:
+          - delay_seconds: 0
+            targets:
+              - type: user
+                target_uid: test@test.com
+          - delay_seconds: 300
+            targets:
+              - type: all_admins
+      register: r2
+
+    - name: Create again (the server regenerates the step and target uids)
+      fclairamb.solidping.escalation_policy:
+        name: "{{ name }}"
+        description: Two passes
+        repeat_max: 1
+        repeat_after_seconds: 600
+        steps:
+          - delay_seconds: 0
+            targets:
+              - type: user
+                target_uid: test@test.com
+          - delay_seconds: 300
+            targets:
+              - type: all_admins
+      register: r3
+
+    - name: Assert creation is idempotent
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.escalation_policy.stepCount == 2
+          - r2 is changed
+          - r2.escalation_policy.stepCount == 2
+          - r3 is not changed
+
+    - name: Update the steps (schedule and connection targets, unordered ones first)
+      fclairamb.solidping.escalation_policy:
+        uid: "{{ r2.escalation_policy.uid }}"
+        steps:
+          - delay_seconds: 600
+            targets:
+              - type: connection
+                target_uid: "{{ channel.notification_channel.uid }}"
+              - type: all_admins
+          - delay_seconds: 0
+            targets:
+              - type: schedule
+                target_uid: "{{ schedule.json.uid }}"
+      register: r
+
+    - name: Update again
+      fclairamb.solidping.escalation_policy:
+        uid: "{{ r2.escalation_policy.uid }}"
+        steps:
+          - delay_seconds: 600
+            targets:
+              - type: connection
+                target_uid: "{{ channel.notification_channel.uid }}"
+              - type: all_admins
+          - delay_seconds: 0
+            targets:
+              - type: schedule
+                target_uid: "{{ schedule.json.uid }}"
+      register: r2
+
+    - name: Assert the steps update
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.escalation_policy.steps[0].delaySeconds == 600
+          - r.escalation_policy.steps[0].targets | length == 2
+          - r.escalation_policy.steps[1].delaySeconds == 0
+          - r.escalation_policy.steps[1].targets[0].type == 'schedule'
+          - r2 is not changed
+
+    - name: Update repeat_max (check mode)
+      fclairamb.solidping.escalation_policy:
+        name: "{{ name }}"
+        repeat_max: 2
+      check_mode: true
+      register: r
+    - name: Assert the check mode predicts the change without steps in the diff
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.escalation_policy.repeatMax == 2
+
+    - name: Update repeat_max
+      fclairamb.solidping.escalation_policy:
+        name: "{{ name }}"
+        repeat_max: 2
+      register: r2
+    - name: Update repeat_max again
+      fclairamb.solidping.escalation_policy:
+        name: "{{ name }}"
+        repeat_max: 2
+      register: r3
+    - name: Assert the repeat update
+      ansible.builtin.assert:
+        that:
+          - r2 is changed
+          - r2.escalation_policy.repeatAfterSeconds == 600
+          - r3 is not changed
+
+    - name: Clear the description
+      fclairamb.solidping.escalation_policy:
+        name: "{{ name }}"
+        description: ""
+      register: r
+    - name: Clear the description again
+      fclairamb.solidping.escalation_policy:
+        name: "{{ name }}"
+        description: ""
+      register: r2
+    - name: Assert the description is cleared
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - not (r.escalation_policy.description | default(false))
+          - r2 is not changed
+
+    - name: Make the policy silent
+      fclairamb.solidping.escalation_policy:
+        name: "{{ name }}"
+        steps: []
+      register: r
+    - name: Make the policy silent again
+      fclairamb.solidping.escalation_policy:
+        name: "{{ name }}"
+        steps: []
+      register: r2
+    - name: Assert the silent policy
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.escalation_policy.stepCount == 0
+          - r2 is not changed
+
+    - name: Read it by uid
+      fclairamb.solidping.escalation_policy_info:
+        uid: "{{ r.escalation_policy.uid }}"
+      register: by_uid
+    - name: Read it by name
+      fclairamb.solidping.escalation_policy_info:
+        name: "{{ name }}"
+      register: by_name
+    - name: Read every policy
+      fclairamb.solidping.escalation_policy_info:
+      register: all_policies
+    - name: Assert the reads
+      ansible.builtin.assert:
+        that:
+          - by_uid.escalation_policies | length == 1
+          - by_uid.escalation_policies[0].name == name
+          - by_uid.escalation_policies[0].stepCount == 0
+          - by_name.escalation_policies | length == 1
+          - all_policies.escalation_policies | selectattr('name', 'equalto', name) | list | length == 1
+
+    - name: Delete (check mode)
+      fclairamb.solidping.escalation_policy:
+        name: "{{ name }}"
+        state: absent
+      check_mode: true
+      register: r
+    - name: Delete
+      fclairamb.solidping.escalation_policy:
+        name: "{{ name }}"
+        state: absent
+      register: r2
+    - name: Delete again
+      fclairamb.solidping.escalation_policy:
+        name: "{{ name }}"
+        state: absent
+      register: r3
+    - name: Assert deletion is idempotent
+      ansible.builtin.assert:
+        that: [r is changed, r2 is changed, r3 is not changed]
+
+    - name: A policy missing by uid reads back empty
+      fclairamb.solidping.escalation_policy_info:
+        uid: "{{ r2.escalation_policy.uid | default('00000000-0000-0000-0000-000000000000') }}"
+      register: gone
+    - name: Assert it is gone
+      ansible.builtin.assert:
+        that: [gone.escalation_policies | length == 0]
+
+    - name: Refuse repeat_max without repeat_after_seconds on create
+      fclairamb.solidping.escalation_policy:
+        name: "{{ solidping_prefix }} bad"
+        repeat_max: 1
+      register: bad
+      ignore_errors: true
+    - name: Assert it is refused
+      ansible.builtin.assert:
+        that:
+          - bad is failed
+          - "'repeat_after_seconds is required' in bad.msg"
+  always:
+    - name: Delete the policy
+      fclairamb.solidping.escalation_policy:
+        url: "{{ solidping_url }}"
+        org: "{{ solidping_org }}"
+        token: "{{ solidping_token }}"
+        name: "{{ solidping_prefix }} escalation"
+        state: absent
+    - name: Delete the schedule
+      ansible.builtin.uri:
+        url: "{{ uri_base }}/on-call-schedules/{{ schedule.json.uid }}"
+        method: DELETE
+        headers: "{{ uri_headers }}"
+        status_code: [200, 204, 404]
+      ignore_errors: true
+    - name: Delete the channel
+      fclairamb.solidping.notification_channel:
+        url: "{{ solidping_url }}"
+        org: "{{ solidping_org }}"
+        token: "{{ solidping_token }}"
+        name: "{{ solidping_prefix }} hook"
+        state: absent

@@ -1,0 +1,165 @@
+- name: Private region module
+  module_defaults:
+    group/fclairamb.solidping.solidping:
+      url: "{{ solidping_url }}"
+      org: "{{ solidping_org }}"
+      token: "{{ solidping_token }}"
+  vars:
+    slug: "{{ solidping_prefix }}-region"
+  block:
+    - name: Create (check mode)
+      fclairamb.solidping.private_region:
+        slug: "{{ slug }}"
+      check_mode: true
+      register: r
+
+    - name: Create
+      fclairamb.solidping.private_region:
+        slug: "{{ slug }}"
+      register: r2
+
+    - name: Create again
+      fclairamb.solidping.private_region:
+        slug: "{{ slug }}"
+      register: r3
+
+    - name: Assert creation
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.private_region.slug == slug
+          - r2 is changed
+          - r2.private_region.name == slug
+          - r2.private_region.region == '@' ~ slug
+          - r3 is not changed
+
+    - name: Read it back
+      fclairamb.solidping.private_region_info:
+        slug: "{{ slug }}"
+      register: info
+
+    - name: Assert the operational fields are there
+      ansible.builtin.assert:
+        that:
+          - info.private_regions | length == 1
+          - info.private_regions.0.state is defined
+          - info.private_regions.0.agentCount is defined
+          - info.private_regions.0.capabilities is defined
+
+    - name: Update (check mode)
+      fclairamb.solidping.private_region:
+        slug: "{{ slug }}"
+        name: Renamed region
+        emoji: "🔥"
+      check_mode: true
+      register: r
+
+    - name: Update
+      fclairamb.solidping.private_region:
+        slug: "{{ slug }}"
+        name: Renamed region
+        emoji: "🔥"
+      register: r2
+
+    - name: Update again
+      fclairamb.solidping.private_region:
+        slug: "{{ slug }}"
+        name: Renamed region
+        emoji: "🔥"
+      register: r3
+
+    - name: Assert the update
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.diff.after.name == 'Renamed region'
+          - r2 is changed
+          - r2.private_region.name == 'Renamed region'
+          - r2.private_region.emoji == '🔥'
+          - r3 is not changed
+
+    - name: Update with a padded name (check mode)
+      fclairamb.solidping.private_region:
+        slug: "{{ slug }}"
+        name: "  Renamed region  "
+      check_mode: true
+      register: r
+
+    - name: Update with a padded name
+      fclairamb.solidping.private_region:
+        slug: "{{ slug }}"
+        name: "  Renamed region  "
+      register: r2
+
+    - name: Assert the name whitespace is normalized
+      ansible.builtin.assert:
+        that:
+          - r is not changed
+          - r2 is not changed
+          - r2.private_region.name == 'Renamed region'
+
+    - name: Reset the emoji with an empty string
+      fclairamb.solidping.private_region:
+        slug: "{{ slug }}"
+        emoji: ""
+      register: r
+
+    - name: Assert the emoji went back to the default
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.private_region.emoji == '🏠'
+
+    - name: Reset the emoji again
+      fclairamb.solidping.private_region:
+        slug: "{{ slug }}"
+        emoji: ""
+      register: r
+
+    - name: Assert resetting to the default is idempotent
+      ansible.builtin.assert:
+        that:
+          - r is not changed
+
+    - name: Delete (check mode)
+      fclairamb.solidping.private_region:
+        slug: "{{ slug }}"
+        state: absent
+      check_mode: true
+      register: r
+
+    - name: Delete
+      fclairamb.solidping.private_region:
+        slug: "{{ slug }}"
+        state: absent
+      register: r2
+
+    - name: Delete again
+      fclairamb.solidping.private_region:
+        slug: "{{ slug }}"
+        state: absent
+      register: r3
+
+    - name: Assert the deletion
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r2 is changed
+          - r3 is not changed
+
+    - name: It is gone
+      fclairamb.solidping.private_region_info:
+        slug: "{{ slug }}"
+      register: info
+
+    - name: Assert the info module does not list it anymore
+      ansible.builtin.assert:
+        that:
+          - info.private_regions | length == 0
+
+  always:
+    - name: Clean up the region
+      fclairamb.solidping.private_region:
+        slug: "{{ slug }}"
+        state: absent
+      ignore_errors: true
