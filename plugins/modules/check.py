@@ -103,6 +103,45 @@ options:
     description:
       - UID of the escalation policy of the check. An empty string goes back to the inherited policy.
     type: str
+  dependencies:
+    description:
+      - Outgoing dependencies of the check, the checks it depends on. Only outgoing edges can be declared
+        here; a check that depends on this one declares the edge in its own O(dependencies).
+      - Every entry has O(dependencies[].parent), the UID or slug of the parent check, O(dependencies[].kind),
+        V(hard) or V(soft), and an optional O(dependencies[].description).
+      - Omitting the option leaves the dependencies untouched (unmanaged, never a drift). Setting it - even
+        to V([]) - reconciles them exactly, comparing by parent check slug missing edges are created, changed
+        edges are updated, extra edges are deleted. V([]) removes every dependency.
+      - The server warns when a hard parent cannot detect an outage within the confirmation margin of the
+        check; the module surfaces these warnings with a warning message.
+    type: list
+    elements: dict
+    suboptions:
+      parent:
+        description:
+          - UID or slug of the parent check this check depends on.
+        type: str
+        required: true
+      kind:
+        description:
+          - V(hard) fails this check when the parent fails, V(soft) only delays the confirmation.
+        type: str
+        choices: [hard, soft]
+        required: true
+      description:
+        description:
+          - Note attached to the dependency. An empty string clears it.
+        type: str
+    version_added: 0.2.0
+  channels:
+    description:
+      - Notification channels that receive the alerts of the check, given by UID or name.
+      - Omitting the option leaves the routing untouched (unmanaged, never a drift). Setting it - even to
+        V([]) - replaces the routing exactly. V([]) detaches every channel. Only notify-capable channels
+        (webhook, email, chat) can be attached, not event-source integrations.
+    type: list
+    elements: str
+    version_added: 0.2.0
 '''
 
 EXAMPLES = r'''
@@ -131,6 +170,16 @@ EXAMPLES = r'''
         Authorization: "Bearer {{ api_token }}"
   no_log: true
 
+- name: Make the check depend on its database, and route its alerts
+  fclairamb.solidping.check:
+    slug: website
+    dependencies:
+      - parent: database
+        kind: hard
+        description: Fails with the database
+    channels:
+      - on-call-webhook
+
 - name: Remove an old check
   fclairamb.solidping.check:
     slug: legacy-website
@@ -155,6 +204,45 @@ check:
     period: "00:01:00"
     labels:
       env: prod
+
+    When O(dependencies) is set, the check also has:
+    dependencies:
+      - parent: database
+        kind: hard
+        description: Fails with the database
+
+    When O(channels) is set, the check also has:
+    channels:
+      - 32e0f424-438d-46d0-baaa-1260e023dbba
+
+check.dependencies:
+  description:
+    - The outgoing dependencies of the check, compared by parent check slug.
+  returned: when O(dependencies) is set
+  type: list
+  elements: dict
+  contains:
+    parent:
+      description: Slug of the parent check.
+      type: str
+      sample: database
+    kind:
+      description: V(hard) or V(soft).
+      type: str
+      sample: hard
+    description:
+      description: Note attached to the dependency, empty when there is none.
+      type: str
+      sample: Fails with the database
+
+check.channels:
+  description:
+    - UIDs of the notification channels of the check, as the server read them back.
+  returned: when O(channels) is set
+  type: list
+  elements: str
+  sample:
+    - 32e0f424-438d-46d0-baaa-1260e023dbba
 '''
 
 from ansible.module_utils.basic import AnsibleModule
@@ -165,6 +253,7 @@ from ansible_collections.fclairamb.solidping.plugins.module_utils.solidping impo
     changed_fields,
     diff_of,
     fail_api,
+    find_one,
     mask_secrets,
     same_set,
     solidping_argument_spec,
@@ -199,6 +288,138 @@ COMPARATORS = {
 }
 
 
+def desired_dependencies(api, params, module):
+    """The O(dependencies) option resolved to {parent slug: {uid, kind, description}}.
+
+    One GET per parent yields both its uid and its slug. None when the option
+    is omitted: the dependencies are unmanaged.
+    """
+    if params['dependencies'] is None:
+        return None
+    out = {}
+    for dep in params['dependencies']:
+        parent = api.get_or_none(api.org_path('checks', dep['parent']))
+        if parent is None:
+            module.fail_json(msg='no check with the uid or slug `{0}` (dependencies[].parent)'.format(dep['parent']))
+        if parent['slug'] in out:
+            module.fail_json(msg='`dependencies` contains the parent check `{0}` more than once'.format(dep['parent']))
+        out[parent['slug']] = dict(uid=parent['uid'], kind=dep['kind'], description=dep.get('description') or '')
+    return out
+
+
+def dependency_ops(desired, current_edges):
+    """The reconciliation of desired edges (slug -> value) to the server edges.
+
+    Returns `{add, patch, delete}`: slugs to create, edges (uid, slug, kind,
+    description) to update and edges (uid, slug) to remove. The comparison is
+    by parent slug and content, the edge uids never matter.
+    """
+    by_slug = dict((edge['parentCheck']['slug'], edge) for edge in current_edges or [])
+    ops = dict(add=[], patch=[], delete=[])
+    for slug in sorted(desired):
+        want = desired[slug]
+        edge = by_slug.pop(slug, None)
+        if edge is None:
+            ops['add'].append(slug)
+        elif edge.get('kind') != want['kind'] or (edge.get('description') or '') != want['description']:
+            ops['patch'].append(dict(uid=edge['uid'], slug=slug, kind=want['kind'], description=want['description']))
+    for slug in sorted(by_slug):
+        ops['delete'].append(dict(uid=by_slug[slug]['uid'], slug=slug))
+    return ops
+
+
+def dependencies_of(edges):
+    """The O(dependencies) RETURN list: content only, the edge uids stay internal."""
+    return [dict(parent=edge['parentCheck']['slug'], kind=edge.get('kind'),
+                 description=edge.get('description') or '')
+            for edge in edges or []]
+
+
+def predicted_dependencies(desired):
+    """The dependencies as they will read once the desired edges are applied."""
+    return [dict(parent=slug, kind=desired[slug]['kind'], description=desired[slug]['description'])
+            for slug in sorted(desired)]
+
+
+def fail_dependency(module, error, action, slug):
+    """Fail with the hints the dependency endpoints need."""
+    msg = str(error)
+    if error.code == 'DEPENDENCY_CROSS_ORG':
+        msg += ': the parent check `{0}` was not found or belongs to another organization; ' \
+               'reference the parent check by its slug'.format(slug)
+    elif action == 'add' and error.status == 500:
+        msg += ': known server issue - this dependency was previously deleted and the server cannot ' \
+               're-create it; omit `dependencies` (unmanage) instead of clearing them'
+    module.fail_json(msg=msg, status=getattr(error, 'status', None), code=getattr(error, 'code', None))
+
+
+def read_dependencies(api, check_uid, module):
+    """The outgoing dependency edges of a check, surfacing the server warnings."""
+    data = api.request('GET', api.org_path('checks', check_uid, 'dependencies')).get('data') or {}
+    for warning in data.get('warnings') or []:
+        module.warn(warning.get('message') or warning.get('code') or 'dependency warning')
+    return data.get('dependsOn') or []
+
+
+def apply_dependencies(module, api, check_uid, desired, ops):
+    """Create, update and delete the dependency edges. Returns the server state."""
+    base = api.org_path('checks', check_uid, 'dependencies')
+    for slug in ops['add']:
+        want = desired[slug]
+        try:
+            api.request('POST', base, dict(parentCheckUid=want['uid'], kind=want['kind'],
+                                           description=want['description']))
+        except SolidPingError as e:
+            fail_dependency(module, e, 'add', slug)
+    for op in ops['patch']:
+        try:
+            api.request('PATCH', base + '/' + op['uid'], dict(kind=op['kind'], description=op['description']))
+        except SolidPingError as e:
+            fail_dependency(module, e, 'update', op['slug'])
+    for op in ops['delete']:
+        try:
+            api.delete(base + '/' + op['uid'])
+        except SolidPingError as e:
+            fail_dependency(module, e, 'remove', op['slug'])
+    return read_dependencies(api, check_uid, module)
+
+
+def resolve_channel_ref(api, ref):
+    """Uid of a notification channel given by uid or name."""
+    channels = api.list(api.org_path('channels'))
+    match = find_one(channels, 'name', ref, 'channels')
+    if match is not None:
+        return match['uid']
+    if find_one(channels, 'uid', ref, 'channels') is None:
+        raise SolidPingError('no notification channel with the uid or name `{0}`'.format(ref), status=404)
+    return ref
+
+
+def desired_channels(api, refs):
+    """The O(channels) option resolved to uids. None when omitted: unmanaged."""
+    if refs is None:
+        return None
+    return [resolve_channel_ref(api, ref) for ref in refs]
+
+
+def read_channels(api, check_uid):
+    """The uids of the channels the check notifies."""
+    data = api.request('GET', api.org_path('checks', check_uid, 'integrations')) or {}
+    return [channel.get('uid') for channel in (data.get('data') or []) if channel.get('uid')]
+
+
+def set_channels(module, api, check_uid, uids):
+    """Replace the notification routing of the check. Returns the read-back uids."""
+    try:
+        api.request('PUT', api.org_path('checks', check_uid, 'integrations'), dict(connectionUids=uids))
+    except SolidPingError as e:
+        module.fail_json(
+            msg=str(e) + ': only notify-capable channels (webhook, email, chat) can be attached; reference '
+                         'them as a `notification_channel` uid or name',
+            status=getattr(e, 'status', None), code=getattr(e, 'code', None))
+    return read_channels(api, check_uid)
+
+
 def main():
     argument_spec = dict(
         state=dict(type='str', default='present', choices=['present', 'absent']),
@@ -218,6 +439,8 @@ def main():
         labels=dict(type='dict'),
         check_group=dict(type='str'),
         escalation_policy_uid=dict(type='str'),
+        dependencies=dict(type='list', elements='dict', no_log=False),
+        channels=dict(type='list', elements='str', no_log=False),
     )
     argument_spec.update(solidping_argument_spec())
 
@@ -246,6 +469,11 @@ def main():
         secrets = params['config_sensitive'] or {}
         secret_keys = list(secrets)
 
+        # Tails managed only when the option is set: omitted = unmanaged, no
+        # read and no write. Resolving them before any write fails fast.
+        dep_desired = desired_dependencies(api, params, module)
+        chan_desired = desired_channels(api, params['channels'])
+
         if current is None:
             missing = [opt for opt in ('type', 'config') if params[opt] is None]
             if missing:
@@ -254,10 +482,21 @@ def main():
             body['type'] = params['type']
             body['config'] = dict(params['config'], **secrets)
             diff = dict(before={}, after=dict(body, config=mask_secrets(body['config'], secret_keys)))
+            predicted = dict(body)
+            if dep_desired is not None:
+                predicted['dependencies'] = predicted_dependencies(dep_desired)
+            if chan_desired is not None:
+                predicted['channels'] = list(chan_desired)
             if module.check_mode:
-                module.exit_json(changed=True, check=body, diff=diff)
+                module.exit_json(changed=True, check=predicted, diff=diff)
             created = api.request('POST', api.org_path('checks'), body)
-            module.exit_json(changed=True, check=created, diff=diff)
+            result = dict(created)
+            if dep_desired is not None:
+                result['dependencies'] = dependencies_of(apply_dependencies(
+                    module, api, created['uid'], dep_desired, dependency_ops(dep_desired, [])))
+            if chan_desired is not None:
+                result['channels'] = set_channels(module, api, created['uid'], chan_desired)
+            module.exit_json(changed=True, check=result, diff=diff)
 
         if params['type'] is not None and params['type'] != current.get('type'):
             module.fail_json(msg='the type of the check `{0}` is `{1}`: a check cannot change type, '
@@ -270,16 +509,63 @@ def main():
             # Only secrets to send: start from the server config so nothing else moves.
             changes['config'] = dict(current.get('config') or {}, **secrets)
 
-        if not changes:
-            module.exit_json(changed=False, check=current)
+        # Tails: read the managed ones and compute their reconciliation (this
+        # is also the check-mode prediction), write nothing yet.
+        dep_ops = None
+        deps_before = None
+        tail_changed = False
+        if dep_desired is not None:
+            deps_before = read_dependencies(api, current['uid'], module)
+            dep_ops = dependency_ops(dep_desired, deps_before)
+            tail_changed = any(dep_ops.values())
+        chan_before = None
+        chan_changed = False
+        if chan_desired is not None:
+            chan_before = read_channels(api, current['uid'])
+            chan_changed = not same_set(chan_desired, chan_before)
+            tail_changed = tail_changed or chan_changed
+
+        if not changes and not tail_changed:
+            result = dict(current)
+            if dep_desired is not None:
+                result['dependencies'] = dependencies_of(deps_before)
+            if chan_desired is not None:
+                result['channels'] = chan_before
+            module.exit_json(changed=False, check=result)
 
         diff = diff_of(current, changes)
         if 'config' in changes:
             diff['after']['config'] = mask_secrets(changes['config'], secret_keys)
+        if dep_ops is not None and any(dep_ops.values()):
+            diff['before']['dependencies'] = dependencies_of(deps_before)
+            diff['after']['dependencies'] = predicted_dependencies(dep_desired)
+        if chan_changed:
+            diff['before']['channels'] = sorted(chan_before)
+            diff['after']['channels'] = sorted(chan_desired)
+
+        result = dict(current, **changes)
+        if dep_desired is not None:
+            result['dependencies'] = (predicted_dependencies(dep_desired) if dep_ops and any(dep_ops.values())
+                                      else dependencies_of(deps_before))
+        if chan_desired is not None:
+            result['channels'] = list(chan_desired) if chan_changed else chan_before
         if module.check_mode:
-            module.exit_json(changed=True, check=dict(current, **changes), diff=diff)
-        updated = api.request('PATCH', api.org_path('checks', current['uid']), changes)
-        module.exit_json(changed=True, check=updated, diff=diff)
+            module.exit_json(changed=True, check=result, diff=diff)
+
+        if changes:
+            result = api.request('PATCH', api.org_path('checks', current['uid']), changes)
+        else:
+            result = dict(current)
+        if dep_desired is not None:
+            if dep_ops and any(dep_ops.values()):
+                result['dependencies'] = dependencies_of(
+                    apply_dependencies(module, api, current['uid'], dep_desired, dep_ops))
+            else:
+                result['dependencies'] = dependencies_of(deps_before)
+        if chan_desired is not None:
+            result['channels'] = set_channels(module, api, current['uid'], chan_desired) if chan_changed \
+                else chan_before
+        module.exit_json(changed=True, check=result, diff=diff)
     except SolidPingError as e:
         fail_api(module, e)
 
