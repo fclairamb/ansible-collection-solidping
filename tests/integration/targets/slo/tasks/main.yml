@@ -37,15 +37,21 @@
         target_pct: 99.5
         timezone: Europe/Paris
         exclude_maintenance: false
+        alert_policy:
+          - kind: slow
+            threshold: 6.5
+            min_samples: 5
       check_mode: true
       register: r
-    - name: Assert the check mode create predicts the SLO
+    - name: Assert the check mode create predicts the SLO and its policies
       ansible.builtin.assert:
         that:
           - r is changed
           - r.diff.before | length == 0
           - r.slo.targetPct == 99.5
           - not (r.slo.uid | default(false))
+          - r.slo.alert_policies | selectattr('kind', 'equalto', 'slow') | map(attribute='threshold') | first == 6.5
+          - r.slo.alert_policies | selectattr('kind', 'equalto', 'slow') | map(attribute='minSamples') | first == 5
 
     - name: Create
       fclairamb.solidping.slo:
@@ -54,7 +60,20 @@
         target_pct: 99.5
         timezone: Europe/Paris
         exclude_maintenance: false
+        alert_policy:
+          - kind: slow
+            threshold: 6.5
+            min_samples: 5
       register: r2
+    - name: Assert the policy is reconciled right after the create
+      ansible.builtin.assert:
+        that:
+          - r2 is changed
+          - r2.slo.alert_policies | selectattr('kind', 'equalto', 'slow') | map(attribute='threshold') | first == 6.5
+          - r2.slo.alert_policies | selectattr('kind', 'equalto', 'slow') | map(attribute='minSamples') | first == 5
+          - r2.slo.alert_policies | selectattr('kind', 'equalto', 'slow') | map(attribute='enabled') | first == false
+          - r2.diff.after['alert_policy.slow'].threshold == 6.5
+          - r2.diff.before['alert_policy.slow'].threshold == 6
     - name: Create again
       fclairamb.solidping.slo:
         name: "{{ slo_name }}"
@@ -62,6 +81,10 @@
         target_pct: 99.5
         timezone: Europe/Paris
         exclude_maintenance: false
+        alert_policy:
+          - kind: slow
+            threshold: 6.5
+            min_samples: 5
       register: r3
     - name: Assert creation is idempotent
       ansible.builtin.assert:

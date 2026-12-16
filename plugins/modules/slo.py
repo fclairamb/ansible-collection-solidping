@@ -195,6 +195,15 @@ POLICY_FIELDS = (
 )
 
 
+# Server defaults for the two burn-rate policies of a new SLO (SRE workbook).
+POLICY_DEFAULTS = {
+    'fast': dict(enabled=False, longWindowSeconds=3600, shortWindowSeconds=300,
+                 threshold=14.4, severity='critical', minSamples=3),
+    'slow': dict(enabled=False, longWindowSeconds=21600, shortWindowSeconds=1800,
+                 threshold=6, severity='warning', minSamples=3),
+}
+
+
 def desired_alert_policies(entries):
     """Desired policy tuning keyed by kind: None (unmanaged) or {kind: {api key: value}}."""
     if entries is None:
@@ -271,8 +280,8 @@ def main():
             module.fail_json(msg='alert_policy.short_window_seconds must be at least 1')
         if long_w is not None and short_w is not None and short_w > long_w:
             module.fail_json(msg='alert_policy.short_window_seconds must be at most alert_policy.long_window_seconds')
-        if entry.get('threshold') is not None and entry['threshold'] <= 0:
-            module.fail_json(msg='alert_policy.threshold must be greater than 0')
+        if entry.get('threshold') is not None and entry['threshold'] < 0.0001:
+            module.fail_json(msg='alert_policy.threshold must be at least 0.0001')
         if entry.get('min_samples') is not None and entry['min_samples'] < 1:
             module.fail_json(msg='alert_policy.min_samples must be at least 1')
 
@@ -319,6 +328,9 @@ def main():
             after.setdefault('excludeMaintenance', True)
             after.setdefault('enabled', True)
             diff = dict(before={}, after=after)
+            if policies is not None:
+                predicted = predicted_policies(policies)
+                after['alert_policies'] = [predicted[k] for k in sorted(predicted)]
             if module.check_mode:
                 module.exit_json(changed=True, slo=after, diff=diff)
             try:
@@ -328,6 +340,14 @@ def main():
                     module.fail_json(msg='the organization reached its SLO quota (delete an unused SLO or raise '
                                          'maxSlos), the server answered: {0}'.format(e))
                 raise
+            policy_changes = {}
+            if policies is not None:
+                policy_changes = predict_policy_changes(api, slo['uid'], policies)
+                for kind, change in sorted(policy_changes.items()):
+                    diff['before']['alert_policy.{0}'.format(kind)] = change['before']
+                    diff['after']['alert_policy.{0}'.format(kind)] = change['after']
+                if policy_changes:
+                    apply_policy_changes(api, slo['uid'], policy_changes)
             module.exit_json(changed=True, slo=after_policies(api, slo, policies), diff=diff)
 
         scope_changes = {}
@@ -368,6 +388,19 @@ def main():
         module.exit_json(changed=True, slo=after_policies(api, slo, policies), diff=diff)
     except SolidPingError as e:
         fail_api(module, e)
+
+
+def predicted_policies(policies):
+    """Check-mode prediction of the policies of a new SLO: server defaults + desired."""
+    out = {}
+    for kind, want in policies.items():
+        merged = dict(POLICY_DEFAULTS[kind])
+        merged.update(want)
+        merged['kind'] = kind
+        out[kind] = dict((k, merged.get(k)) for k in ('kind', 'enabled', 'longWindowSeconds',
+                                                      'shortWindowSeconds', 'threshold', 'severity',
+                                                      'minSamples'))
+    return out
 
 
 def predict_policy_changes(api, slo_uid, policies):

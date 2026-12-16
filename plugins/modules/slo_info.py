@@ -94,7 +94,8 @@ def main():
 
     module = AnsibleModule(
         argument_spec=argument_spec,
-        mutually_exclusive=[('uid', 'slug'), ('uid', 'name'), ('slug', 'name'), ('check_uid', 'uid'), ('check_uid', 'slug')],
+        mutually_exclusive=[('uid', 'slug'), ('uid', 'name'), ('slug', 'name'), ('check_uid', 'uid'),
+                            ('check_uid', 'slug'), ('check_uid', 'name')],
         supports_check_mode=True,
     )
     params = module.params
