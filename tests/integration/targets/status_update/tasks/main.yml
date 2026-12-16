@@ -1,0 +1,252 @@
+- name: Status update module
+  module_defaults:
+    group/fclairamb.solidping.solidping:
+      url: "{{ solidping_url }}"
+      org: "{{ solidping_org }}"
+      token: "{{ solidping_token }}"
+  vars:
+    page: "{{ solidping_prefix }}-su-page"
+    section_name: "{{ solidping_prefix }}-su-section"
+    title: "{{ solidping_prefix }}-incident"
+    spec: &spec
+      status_page: "{{ page }}"
+      title: "{{ title }}"
+      body_markdown: We are investigating an outage.
+      kind: investigating
+      link_url: https://www.acme.com/blog
+      translations:
+        fr:
+          title: Incident en cours
+          body: Nous etudions une panne.
+  block:
+    - name: A page to post on
+      fclairamb.solidping.status_page:
+        slug: "{{ page }}"
+        name: Acme status
+
+    - name: A section to scope to
+      fclairamb.solidping.status_page_section:
+        status_page: "{{ page }}"
+        name: "{{ section_name }}"
+      register: sec
+
+    - name: Create (check mode)
+      fclairamb.solidping.status_update: *spec
+      check_mode: true
+      register: r
+    - name: Assert a creation is predicted
+      ansible.builtin.assert:
+        that: [r is changed]
+    - name: Nothing was created in check mode
+      fclairamb.solidping.status_update_info:
+        status_page: "{{ page }}"
+      register: r
+    - name: Assert nothing was created
+      ansible.builtin.assert:
+        that: [r.status_updates | length == 0]
+
+    - name: Create
+      fclairamb.solidping.status_update: *spec
+      register: r
+    - name: Keep the uid
+      ansible.builtin.set_fact:
+        su_uid: "{{ r.status_update.uid }}"
+    - name: Assert it was created
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.status_update.title == title
+          - r.status_update.kind == 'investigating'
+          - r.status_update.linkUrl == 'https://www.acme.com/blog'
+          - r.status_update.translations.fr.title == 'Incident en cours'
+          - r.status_update.publishedAt is defined
+
+    - name: Create again
+      fclairamb.solidping.status_update: *spec
+      register: r
+    - name: Assert it is idempotent
+      ansible.builtin.assert:
+        that: [r is not changed]
+
+    - name: Update (check mode)
+      fclairamb.solidping.status_update:
+        uid: "{{ su_uid }}"
+        body_markdown: The database is back to normal.
+        kind: resolved
+      check_mode: true
+      diff: true
+      register: r
+    - name: Assert an update is predicted
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.diff.after.kind == 'resolved'
+    - name: The update is unchanged in check mode
+      fclairamb.solidping.status_update_info:
+        uid: "{{ su_uid }}"
+      register: r
+    - name: Assert nothing changed in check mode
+      ansible.builtin.assert:
+        that: [r.status_updates.0.kind == 'investigating']
+
+    - name: Update
+      fclairamb.solidping.status_update:
+        uid: "{{ su_uid }}"
+        body_markdown: The database is back to normal.
+        kind: resolved
+      register: r
+    - name: Assert it was updated
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.status_update.kind == 'resolved'
+    - name: Update again
+      fclairamb.solidping.status_update:
+        uid: "{{ su_uid }}"
+        body_markdown: The database is back to normal.
+        kind: resolved
+      register: r
+    - name: Assert the update is idempotent
+      ansible.builtin.assert:
+        that: [r is not changed]
+
+    - name: Scope to a section
+      fclairamb.solidping.status_update:
+        uid: "{{ su_uid }}"
+        section_uid: "{{ sec.status_page_section.uid }}"
+      register: r
+    - name: Assert the section was set
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.status_update.sectionUid == sec.status_page_section.uid
+    - name: Scope to a section again
+      fclairamb.solidping.status_update:
+        uid: "{{ su_uid }}"
+        section_uid: "{{ sec.status_page_section.uid }}"
+      register: r
+    - name: Assert the section is idempotent
+      ansible.builtin.assert:
+        that: [r is not changed]
+
+    - name: Clear the section
+      fclairamb.solidping.status_update:
+        uid: "{{ su_uid }}"
+        section_uid: ""
+      register: r
+    - name: Assert the section was cleared
+      ansible.builtin.assert:
+        that: [r is changed]
+    - name: Read it back
+      fclairamb.solidping.status_update_info:
+        uid: "{{ su_uid }}"
+      register: r
+    - name: Assert the server cleared the section
+      ansible.builtin.assert:
+        that: [r.status_updates.0.sectionUid is not defined]
+
+    - name: Clear the link
+      fclairamb.solidping.status_update:
+        uid: "{{ su_uid }}"
+        link_url: ""
+      register: r
+    - name: Assert the link was cleared
+      ansible.builtin.assert:
+        that: [r is changed]
+    - name: Read it back
+      fclairamb.solidping.status_update_info:
+        uid: "{{ su_uid }}"
+      register: r
+    - name: Assert the server cleared the link
+      ansible.builtin.assert:
+        that: [r.status_updates.0.linkUrl is not defined]
+
+    - name: Clear the translations
+      fclairamb.solidping.status_update:
+        uid: "{{ su_uid }}"
+        translations: {}
+      register: r
+    - name: Assert the translations were cleared
+      ansible.builtin.assert:
+        that: [r is changed]
+    - name: Read it back
+      fclairamb.solidping.status_update_info:
+        uid: "{{ su_uid }}"
+      register: r
+    - name: Assert the server cleared the translations
+      ansible.builtin.assert:
+        that: [r.status_updates.0.translations is not defined]
+
+    - name: Pin the publication time
+      fclairamb.solidping.status_update:
+        uid: "{{ su_uid }}"
+        published_at: "2026-01-01T12:00:00Z"
+      register: r
+    - name: Assert the publication time was set
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.status_update.publishedAt.startswith('2026-01-01T12:00:00')
+    - name: Pin the publication time again
+      fclairamb.solidping.status_update:
+        uid: "{{ su_uid }}"
+        published_at: "2026-01-01T12:00:00Z"
+      register: r
+    - name: Assert the publication time is idempotent
+      ansible.builtin.assert:
+        that: [r is not changed]
+
+    - name: Delete (check mode)
+      fclairamb.solidping.status_update:
+        status_page: "{{ page }}"
+        title: "{{ title }}"
+        state: absent
+      check_mode: true
+      register: r
+    - name: Assert a deletion is predicted
+      ansible.builtin.assert:
+        that: [r is changed]
+    - name: Delete
+      fclairamb.solidping.status_update:
+        status_page: "{{ page }}"
+        title: "{{ title }}"
+        state: absent
+      register: r
+    - name: Assert it was deleted
+      ansible.builtin.assert:
+        that: [r is changed]
+    - name: Delete again
+      fclairamb.solidping.status_update:
+        status_page: "{{ page }}"
+        title: "{{ title }}"
+        state: absent
+      register: r
+    - name: Assert the deletion is idempotent
+      ansible.builtin.assert:
+        that: [r is not changed]
+    - name: Read it back
+      fclairamb.solidping.status_update_info:
+        uid: "{{ su_uid }}"
+      register: r
+    - name: Assert it is gone
+      ansible.builtin.assert:
+        that: [r.status_updates | length == 0]
+
+  always:
+    - name: Remove the update if the run failed
+      fclairamb.solidping.status_update:
+        status_page: "{{ page }}"
+        title: "{{ title }}"
+        state: absent
+      ignore_errors: true
+    - name: Remove the section
+      fclairamb.solidping.status_page_section:
+        status_page: "{{ page }}"
+        name: "{{ section_name }}"
+        state: absent
+      ignore_errors: true
+    - name: Remove the page
+      fclairamb.solidping.status_page:
+        slug: "{{ page }}"
+        state: absent
+      ignore_errors: true

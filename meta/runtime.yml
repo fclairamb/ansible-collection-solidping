@@ -14,3 +14,5 @@ action_groups:
     - maintenance_window_info
     - check_group
     - check_group_info
+    - status_update
+    - status_update_info
