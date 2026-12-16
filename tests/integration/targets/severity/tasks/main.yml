@@ -11,6 +11,13 @@
     slug_b: "{{ solidping_prefix }}-sev-b"
     name_b: "{{ solidping_prefix }} severity b"
   block:
+    - name: Read every severity to find the incumbent default
+      fclairamb.solidping.severity_info:
+      register: incumbent
+    - name: Remember the incumbent default severity uid, if any
+      ansible.builtin.set_fact:
+        incumbent_default: "{{ incumbent.severities | selectattr('isDefault', 'equalto', true) | map(attribute='uid') | list }}"
+
     - name: Create (check mode)
       fclairamb.solidping.severity:
         slug: "{{ slug_a }}"
@@ -212,7 +219,7 @@
       ansible.builtin.assert:
         that: [rd is changed, rd2 is not changed]
   always:
-    - name: Clean up any leftover default among the prefixed severities
+    - name: Demote any prefixed severity that is still the default
       fclairamb.solidping.severity:
         name: "{{ item }}"
         is_default: false
@@ -220,6 +227,11 @@
         - "{{ name_a }}"
         - "{{ name_b }}"
       failed_when: false
+    - name: Re-promote the incumbent default severity
+      fclairamb.solidping.severity:
+        uid: "{{ incumbent_default[0] }}"
+        is_default: true
+      when: incumbent_default | length > 0
     - name: Delete the prefixed severities
       fclairamb.solidping.severity:
         name: "{{ item }}"
