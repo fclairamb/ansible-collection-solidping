@@ -1,0 +1,181 @@
+- name: Organization parameter modules
+  module_defaults:
+    group/fclairamb.solidping.solidping:
+      url: "{{ solidping_url }}"
+      org: "{{ solidping_org }}"
+      token: "{{ solidping_token }}"
+  vars:
+    secret_key: "{{ solidping_prefix }}-secret-param"
+    plain_key: "{{ solidping_prefix }}-plain-param"
+  block:
+    - name: Create the secret parameter (check mode)
+      fclairamb.solidping.org_parameter:
+        key: "{{ secret_key }}"
+        value: first-secret
+      check_mode: true
+      register: r
+    - name: Assert the secret parameter would be created
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.parameter.key is defined
+          - r.parameter.value == '********'
+          - r.parameter.secret
+
+    - name: Create the secret parameter
+      fclairamb.solidping.org_parameter:
+        key: "{{ secret_key }}"
+        value: first-secret
+      register: r
+    - name: Create the secret parameter again
+      fclairamb.solidping.org_parameter:
+        key: "{{ secret_key }}"
+        value: first-secret
+      register: r2
+    - name: Assert the secret parameter creation is idempotent
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r2 is not changed
+          - r.parameter.value is not defined
+          - r.parameter.secret
+
+    - name: Rotate the secret parameter
+      fclairamb.solidping.org_parameter:
+        key: "{{ secret_key }}"
+        value: second-secret
+        value_update: always
+      register: r
+    - name: Assert the rotation changed the parameter
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.warnings is defined
+          - r.warnings | length > 0
+
+    - name: Send a value with value_update=on_create (no rotation)
+      fclairamb.solidping.org_parameter:
+        key: "{{ secret_key }}"
+        value: ignored-secret
+      register: r
+    - name: Assert the value was not sent again
+      ansible.builtin.assert:
+        that: [r is not changed]
+
+    - name: Create the plain parameter (check mode)
+      fclairamb.solidping.org_parameter:
+        key: "{{ plain_key }}"
+        value: hello
+        secret: false
+      check_mode: true
+      register: r
+    - name: Create the plain parameter
+      fclairamb.solidping.org_parameter:
+        key: "{{ plain_key }}"
+        value: hello
+        secret: false
+      register: r
+    - name: Create the plain parameter again
+      fclairamb.solidping.org_parameter:
+        key: "{{ plain_key }}"
+        value: hello
+        secret: false
+      register: r2
+    - name: Assert the plain parameter creation is idempotent
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r2 is not changed
+          - r.parameter.value is defined
+          - not r.parameter.secret
+
+    - name: Change the plain value
+      fclairamb.solidping.org_parameter:
+        key: "{{ plain_key }}"
+        value: world
+        secret: false
+      register: r
+    - name: Change the plain value again
+      fclairamb.solidping.org_parameter:
+        key: "{{ plain_key }}"
+        value: world
+        secret: false
+      register: r2
+    - name: Assert the plain value update is idempotent
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r2 is not changed
+          - r.parameter.value is defined
+
+    - name: Read the parameters (check mode)
+      fclairamb.solidping.org_parameter_info:
+      check_mode: true
+      register: all
+    - name: Read one parameter
+      fclairamb.solidping.org_parameter_info:
+        key: "{{ plain_key }}"
+      register: one
+    - name: Assert the info modules returned the parameters
+      ansible.builtin.assert:
+        that:
+          - all is not changed
+          - one is not changed
+          - one.parameters | length == 1
+          - one.parameters[0].secret == false
+          - one.parameters[0].value is defined
+          - all.parameters | selectattr('secret') | list | length >= 1
+          - all.parameters | rejectattr('secret') | list | length >= 1
+
+    - name: A reserved key is refused
+      fclairamb.solidping.org_parameter:
+        key: sp.reserved
+        value: x
+      register: r
+      ignore_errors: true
+    - name: An invalid key is refused
+      fclairamb.solidping.org_parameter:
+        key: "{{ solidping_prefix | upper }}-BAD"
+        value: x
+      register: r2
+      ignore_errors: true
+    - name: Assert the invalid keys failed
+      ansible.builtin.assert:
+        that:
+          - r is failed
+          - "'reserved' in r.msg"
+          - r2 is failed
+          - "'a-z' in r2.msg"
+
+    - name: Delete the plain parameter (check mode)
+      fclairamb.solidping.org_parameter:
+        key: "{{ plain_key }}"
+        state: absent
+      check_mode: true
+      register: r
+    - name: Delete the plain parameter
+      fclairamb.solidping.org_parameter:
+        key: "{{ plain_key }}"
+        state: absent
+      register: r
+    - name: Delete the plain parameter again
+      fclairamb.solidping.org_parameter:
+        key: "{{ plain_key }}"
+        state: absent
+      register: r2
+    - name: Assert the delete is idempotent
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r2 is not changed
+          - r.warnings is defined
+          - r.warnings | length > 0
+          - r2.parameter == {}
+
+  always:
+    - name: Cleanup the parameters
+      fclairamb.solidping.org_parameter:
+        key: "{{ item }}"
+        state: absent
+      loop: ["{{ secret_key }}", "{{ plain_key }}"]
+      ignore_errors: true
