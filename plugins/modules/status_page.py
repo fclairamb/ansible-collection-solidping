@@ -14,6 +14,10 @@ version_added: 0.1.0
 description:
   - Create, update or delete a status page. Its sections are managed with M(fclairamb.solidping.status_page_section).
   - The page is identified by O(slug), or by O(uid) to rename its slug.
+  - SolidPing seeds every new page with an empty "Services" section; after creating
+    the page, this module removes that seeded section so a managed page holds only
+    the sections declared with M(fclairamb.solidping.status_page_section). If the
+    seeded section cannot be removed, the module warns but the page stays created.
 author:
   - Florent Clairambault (@fclairamb)
 extends_documentation_fragment:
@@ -153,6 +157,8 @@ status_page:
   description:
     - The status page as the server returns it. In check mode, the predicted page.
     - Empty when O(state=absent).
+    - On creation, the seeded "Services" section has been removed (a warning is
+      emitted if that cleanup failed).
   returned: always
   type: dict
   sample:
@@ -194,6 +200,24 @@ FIELDS = (
     ('custom_css', 'customCss'),
     ('custom_domain', 'customDomain'),
 )
+
+
+def remove_seeded_sections(module, api, page_uid):
+    """Delete the sections the server seeds a new page with (an empty "Services" section).
+
+    The page is already created, so a failure here must not fail the task: warn instead.
+    """
+    try:
+        sections = api.list(api.org_path('status-pages', page_uid, 'sections'))
+    except SolidPingError as e:
+        module.warn('the status page was created, but its seeded section could not be removed: {0}'.format(e))
+        return
+    for section in sections:
+        try:
+            api.delete(api.org_path('status-pages', page_uid, 'sections', section['uid']))
+        except SolidPingError as e:
+            if e.status != 404:
+                module.warn('the status page was created, but its seeded section could not be removed: {0}'.format(e))
 
 
 def main():
@@ -266,6 +290,7 @@ def main():
             created = api.request('POST', api.org_path('status-pages'), body)
             if enabled is False and created.get('enabled') is not False:
                 created = api.request('PATCH', api.org_path('status-pages', created['uid']), {'enabled': False})
+            remove_seeded_sections(module, api, created['uid'])
             module.exit_json(changed=True, status_page=created, diff=diff)
 
         changes = changed_fields(current, desired)

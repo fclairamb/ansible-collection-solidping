@@ -30,6 +30,14 @@
         name: Acme status
         history_period: 30d
       register: r2
+    - name: Assert the seeded section was removed
+      fclairamb.solidping.status_page_section_info:
+        status_page: "{{ page }}"
+      register: r_sections
+    - name: Assert the page holds no section
+      ansible.builtin.assert:
+        that:
+          - r_sections.status_page_sections == []
     - name: Create the page again
       fclairamb.solidping.status_page:
         slug: "{{ page }}"
