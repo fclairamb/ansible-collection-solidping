@@ -1,0 +1,286 @@
+---
+- name: On-call schedule override module
+  module_defaults:
+    group/fclairamb.solidping.solidping:
+      url: "{{ solidping_url }}"
+      org: "{{ solidping_org }}"
+      token: "{{ solidping_token }}"
+  vars:
+    sched_name: "{{ solidping_prefix }} sched"
+    user_uid: "00000000-0000-0000-0000-000000000002"  # test@test.com, the seeded org user
+  block:
+    - name: Create a schedule to override (the on_call_schedule module is not on this branch)
+      ansible.builtin.uri:
+        url: "{{ solidping_url }}/api/v1/orgs/{{ solidping_org }}/on-call-schedules"
+        method: POST
+        use_netrc: false
+        headers:
+          Authorization: "Bearer {{ solidping_token }}"
+        body_format: json
+        body:
+          name: "{{ sched_name }}"
+          timezone: Europe/Paris
+          rotationType: daily
+          handoffTime: "09:00"
+          startAt: "2030-01-01T00:00:00Z"
+        status_code: [200, 201]
+      register: sched
+
+    - name: Get the seeded user's uid
+      ansible.builtin.uri:
+        url: "{{ solidping_url }}/api/v1/orgs/{{ solidping_org }}/members"
+        method: GET
+        use_netrc: false
+        headers:
+          Authorization: "Bearer {{ solidping_token }}"
+      register: members
+
+    - name: Seed user facts
+      ansible.builtin.set_fact:
+        seeded_user_uid: "{{ (members.json.data | selectattr('email', 'equalto', 'test@test.com') | map(attribute='userUid') | list | first) | default(user_uid) }}"
+
+    - name: Create an override (check mode)
+      fclairamb.solidping.on_call_schedule_override:
+        schedule: "{{ sched_name }}"
+        user_uid: "{{ seeded_user_uid }}"
+        start_at: "2030-02-01T09:00:00+01:00"
+        end_at: "2030-02-01T18:00:00+01:00"
+        reason: deploy
+      check_mode: true
+      register: r
+
+    - name: Create an override
+      fclairamb.solidping.on_call_schedule_override:
+        schedule: "{{ sched_name }}"
+        user_uid: "{{ seeded_user_uid }}"
+        start_at: "2030-02-01T09:00:00+01:00"
+        end_at: "2030-02-01T18:00:00+01:00"
+        reason: deploy
+      register: r2
+
+    - name: Create it again (same window, server answers in UTC)
+      fclairamb.solidping.on_call_schedule_override:
+        schedule: "{{ sched_name }}"
+        user_uid: "{{ seeded_user_uid }}"
+        start_at: "2030-02-01T08:00:00Z"
+        end_at: "2030-02-01T17:00:00Z"
+        reason: deploy
+      register: r3
+
+    - name: Assert the override is created and idempotent
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.on_call_schedule_override.UID is none
+          - r2 is changed
+          - r2.on_call_schedule_override.UID | length == 36
+          - r3 is not changed
+          - r3.on_call_schedule_override.UID == r2.on_call_schedule_override.UID
+
+    - name: Remember the first override uid
+      ansible.builtin.set_fact:
+        first_uid: "{{ r2.on_call_schedule_override.UID }}"
+
+    - name: Changing the reason replaces the override
+      fclairamb.solidping.on_call_schedule_override:
+        schedule: "{{ sched_name }}"
+        user_uid: "{{ seeded_user_uid }}"
+        start_at: "2030-02-01T09:00:00+01:00"
+        end_at: "2030-02-01T18:00:00+01:00"
+        reason: handover
+      register: r
+
+    - name: Assert the override was replaced (new uid)
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.on_call_schedule_override.UID != first_uid
+          - r.on_call_schedule_override.Reason == 'handover'
+
+    - name: Remember the replaced override uid
+      ansible.builtin.set_fact:
+        current_uid: "{{ r.on_call_schedule_override.UID }}"
+
+    - name: Replacing it again (same reason) is idempotent
+      fclairamb.solidping.on_call_schedule_override:
+        schedule: "{{ sched_name }}"
+        user_uid: "{{ seeded_user_uid }}"
+        start_at: "2030-02-01T09:00:00+01:00"
+        end_at: "2030-02-01T18:00:00+01:00"
+        reason: handover
+      register: r
+    - name: Assert idempotent after replacement
+      ansible.builtin.assert:
+        that:
+          - r is not changed
+
+    - name: Re-running it with the reason omitted (check mode)
+      fclairamb.solidping.on_call_schedule_override:
+        schedule: "{{ sched_name }}"
+        user_uid: "{{ seeded_user_uid }}"
+        start_at: "2030-02-01T09:00:00+01:00"
+        end_at: "2030-02-01T18:00:00+01:00"
+      check_mode: true
+      register: r
+
+    - name: Assert check mode keeps the reason untouched
+      ansible.builtin.assert:
+        that:
+          - r is not changed
+          - r.on_call_schedule_override.UID == current_uid
+          - r.on_call_schedule_override.Reason == 'handover'
+
+    - name: Re-running it with the reason omitted
+      fclairamb.solidping.on_call_schedule_override:
+        schedule: "{{ sched_name }}"
+        user_uid: "{{ seeded_user_uid }}"
+        start_at: "2030-02-01T09:00:00+01:00"
+        end_at: "2030-02-01T18:00:00+01:00"
+      register: r
+
+    - name: Assert the omitted reason is preserved (no replace)
+      ansible.builtin.assert:
+        that:
+          - r is not changed
+          - r.on_call_schedule_override.UID == current_uid
+          - r.on_call_schedule_override.Reason == 'handover'
+
+    - name: Changing the reason (check mode) predicts a new uid
+      fclairamb.solidping.on_call_schedule_override:
+        schedule: "{{ sched_name }}"
+        user_uid: "{{ seeded_user_uid }}"
+        start_at: "2030-02-01T09:00:00+01:00"
+        end_at: "2030-02-01T18:00:00+01:00"
+        reason: handover2
+      check_mode: true
+      register: r
+
+    - name: Assert the predicted replacement mints a new uid
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.on_call_schedule_override.UID is none
+          - r.on_call_schedule_override.Reason == 'handover2'
+          - r.diff.before.Reason == 'handover'
+          - r.diff.after.Reason == 'handover2'
+
+    - name: The check mode replace did not touch the server
+      fclairamb.solidping.on_call_schedule_override_info:
+        schedule: "{{ sched_name }}"
+        uid: "{{ current_uid }}"
+      register: r
+    - name: Assert the server still holds the old reason
+      ansible.builtin.assert:
+        that:
+          - r.on_call_schedule_overrides | length == 1
+          - r.on_call_schedule_overrides.0.Reason == 'handover'
+
+    - name: An end before the start fails
+      fclairamb.solidping.on_call_schedule_override:
+        schedule: "{{ sched_name }}"
+        user_uid: "{{ seeded_user_uid }}"
+        start_at: "2030-02-02T18:00:00+01:00"
+        end_at: "2030-02-02T09:00:00+01:00"
+      register: r
+      ignore_errors: true
+    - name: Assert the window validation failed
+      ansible.builtin.assert:
+        that:
+          - r is failed
+          - "'end_at must be strictly after start_at' in r.msg"
+
+    - name: Read the overrides
+      fclairamb.solidping.on_call_schedule_override_info:
+        schedule: "{{ sched_name }}"
+      register: r
+    - name: Assert one override is listed
+      ansible.builtin.assert:
+        that:
+          - r is not changed
+          - r.on_call_schedule_overrides | length == 1
+          - r.on_call_schedule_overrides.0.Reason == 'handover'
+
+    - name: A malformed timestamp fails even in absent state
+      fclairamb.solidping.on_call_schedule_override:
+        schedule: "{{ sched_name }}"
+        user_uid: "{{ seeded_user_uid }}"
+        start_at: "not-a-date"
+        end_at: "2030-02-01T18:00:00+01:00"
+        state: absent
+      register: r
+      ignore_errors: true
+    - name: Assert the malformed timestamp was rejected
+      ansible.builtin.assert:
+        that:
+          - r is failed
+          - "'start_at is not an RFC 3339 timestamp' in r.msg"
+
+    - name: Read one override by uid
+      fclairamb.solidping.on_call_schedule_override_info:
+        schedule: "{{ sched_name }}"
+        uid: "{{ current_uid }}"
+      register: r
+    - name: Assert the uid lookup returns exactly that override
+      ansible.builtin.assert:
+        that:
+          - r.on_call_schedule_overrides | length == 1
+          - r.on_call_schedule_overrides.0.UID == current_uid
+
+    - name: Read the (replaced, gone) first override by its uid
+      fclairamb.solidping.on_call_schedule_override_info:
+        schedule: "{{ sched_name }}"
+        uid: "{{ first_uid }}"
+      register: r
+    - name: Assert a replaced (deleted) uid reads as empty
+      ansible.builtin.assert:
+        that:
+          - r.on_call_schedule_overrides | length == 0
+
+    - name: Delete the override by uid (check mode)
+      fclairamb.solidping.on_call_schedule_override:
+        schedule: "{{ sched_name }}"
+        uid: "{{ current_uid }}"
+        state: absent
+      check_mode: true
+      register: r
+
+    - name: Delete the override by uid
+      fclairamb.solidping.on_call_schedule_override:
+        schedule: "{{ sched_name }}"
+        uid: "{{ current_uid }}"
+        state: absent
+      register: r2
+
+    - name: Delete it again
+      fclairamb.solidping.on_call_schedule_override:
+        schedule: "{{ sched_name }}"
+        uid: "{{ current_uid }}"
+        state: absent
+      register: r3
+
+    - name: Assert the delete is idempotent
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r2 is changed
+          - r3 is not changed
+
+    - name: Read the overrides again
+      fclairamb.solidping.on_call_schedule_override_info:
+        schedule: "{{ sched_name }}"
+      register: r
+    - name: Assert the schedule is back to no override
+      ansible.builtin.assert:
+        that:
+          - r.on_call_schedule_overrides | length == 0
+
+  always:
+    - name: Delete the test schedule
+      ansible.builtin.uri:
+        url: "{{ solidping_url }}/api/v1/orgs/{{ solidping_org }}/on-call-schedules/{{ sched.json.uid }}"
+        method: DELETE
+        use_netrc: false
+        headers:
+          Authorization: "Bearer {{ solidping_token }}"
+        status_code: [200, 204, 404]
+      when: sched.json.uid is defined

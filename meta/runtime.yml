@@ -32,3 +32,5 @@ action_groups:
     - escalation_policy_info
     - on_call_schedule
     - on_call_schedule_info
+    - on_call_schedule_override
+    - on_call_schedule_override_info
