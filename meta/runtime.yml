@@ -22,3 +22,5 @@ action_groups:
     - report_schedule_info
     - severity
     - severity_info
+    - event_feed
+    - event_feed_info
