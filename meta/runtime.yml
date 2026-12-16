@@ -28,3 +28,5 @@ action_groups:
     - org_parameter_info
     - private_region
     - private_region_info
+    - escalation_policy
+    - escalation_policy_info
