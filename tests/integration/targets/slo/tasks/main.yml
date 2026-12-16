@@ -1,0 +1,261 @@
+---
+- name: SLO module
+  module_defaults:
+    group/fclairamb.solidping.solidping:
+      url: "{{ solidping_url }}"
+      org: "{{ solidping_org }}"
+      token: "{{ solidping_token }}"
+  vars:
+    slo_name: "{{ solidping_prefix }} availability"
+  block:
+    - name: A check and a check group to scope SLOs to
+      fclairamb.solidping.check:
+        slug: "{{ solidping_prefix }}-web"
+        type: http
+        config:
+          url: https://acme.com
+      register: check
+    - name: The check group (created over the API, no check_group module yet)
+      ansible.builtin.uri:
+        url: "{{ solidping_url }}/api/v1/orgs/{{ solidping_org }}/check-groups"
+        method: POST
+        headers:
+          Authorization: "Bearer {{ solidping_token }}"
+        body_format: json
+        body:
+          name: "{{ solidping_prefix }} group"
+        status_code: [200, 201, 204]
+      register: group
+    - name: Keep the check group uid
+      ansible.builtin.set_fact:
+        group_uid: "{{ group.json.uid }}"
+
+    - name: Create (check mode)
+      fclairamb.solidping.slo:
+        name: "{{ slo_name }}"
+        check_uid: "{{ solidping_prefix }}-web"
+        target_pct: 99.5
+        timezone: Europe/Paris
+        exclude_maintenance: false
+      check_mode: true
+      register: r
+    - name: Assert the check mode create predicts the SLO
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.diff.before | length == 0
+          - r.slo.targetPct == 99.5
+          - not (r.slo.uid | default(false))
+
+    - name: Create
+      fclairamb.solidping.slo:
+        name: "{{ slo_name }}"
+        check_uid: "{{ solidping_prefix }}-web"
+        target_pct: 99.5
+        timezone: Europe/Paris
+        exclude_maintenance: false
+      register: r2
+    - name: Create again
+      fclairamb.solidping.slo:
+        name: "{{ slo_name }}"
+        check_uid: "{{ solidping_prefix }}-web"
+        target_pct: 99.5
+        timezone: Europe/Paris
+        exclude_maintenance: false
+      register: r3
+    - name: Assert creation is idempotent
+      ansible.builtin.assert:
+        that:
+          - r2 is changed
+          - r2.slo.slug == solidping_prefix ~ '-availability'
+          - r2.slo.checkUid == check.check.uid
+          - r3 is not changed
+
+    - name: Read the SLOs of the check (scope is still the check here)
+      fclairamb.solidping.slo_info:
+        check_uid: "{{ solidping_prefix }}-web"
+      register: rf
+    - name: Assert the check filter finds it
+      ansible.builtin.assert:
+        that:
+          - rf.slos | length == 1
+          - rf.slos[0].uid == r2.slo.uid
+
+    - name: Create without any scope fails
+      fclairamb.solidping.slo:
+        name: "{{ solidping_prefix }} noscope"
+      register: r
+      ignore_errors: true
+    - name: Assert the scope is required
+      ansible.builtin.assert:
+        that:
+          - r is failed
+          - "'exactly one of' in r.msg"
+
+    - name: Tune the fast alert policy (check mode)
+      fclairamb.solidping.slo:
+        uid: "{{ r2.slo.uid }}"
+        name: "{{ slo_name }}"
+        check_uid: "{{ solidping_prefix }}-web"
+        alert_policy:
+          - kind: fast
+            enabled: true
+            threshold: 10
+      check_mode: true
+      register: r
+    - name: Assert the check mode predicts the policy patch
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.diff.after['alert_policy.fast'].threshold == 10
+          - r.slo.alert_policies[0].threshold == 10
+
+    - name: Tune the fast alert policy
+      fclairamb.solidping.slo:
+        uid: "{{ r2.slo.uid }}"
+        name: "{{ slo_name }}"
+        check_uid: "{{ solidping_prefix }}-web"
+        alert_policy:
+          - kind: fast
+            enabled: true
+            threshold: 10
+      register: r
+    - name: Tune it again (no drift, no needless PATCH)
+      fclairamb.solidping.slo:
+        uid: "{{ r2.slo.uid }}"
+        name: "{{ slo_name }}"
+        check_uid: "{{ solidping_prefix }}-web"
+        alert_policy:
+          - kind: fast
+            enabled: true
+            threshold: 10
+      register: r2b
+    - name: Assert the policy was patched once
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.slo.alert_policies | selectattr('kind', 'equalto', 'fast') | map(attribute='enabled') | first
+          - r2b is not changed
+
+    - name: Omit alert_policy (unmanaged, no drift)
+      fclairamb.solidping.slo:
+        uid: "{{ r2.slo.uid }}"
+        name: "{{ slo_name }}"
+        check_uid: "{{ solidping_prefix }}-web"
+      register: r
+    - name: Assert unmanaged policies never show drift
+      ansible.builtin.assert:
+        that: [r is not changed]
+
+    - name: Switch the scope to the check group
+      fclairamb.solidping.slo:
+        uid: "{{ r2.slo.uid }}"
+        name: "{{ slo_name }}"
+        check_group_uid: "{{ group_uid }}"
+      register: r
+    - name: Switch it again
+      fclairamb.solidping.slo:
+        uid: "{{ r2.slo.uid }}"
+        name: "{{ slo_name }}"
+        check_group_uid: "{{ group_uid }}"
+      register: r2
+    - name: Assert the scope moved
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.slo.checkGroupUid == group_uid
+          - not (r.slo.checkUid | default(false))
+          - r2 is not changed
+
+    - name: Update a plain field
+      fclairamb.solidping.slo:
+        slug: "{{ solidping_prefix }}-availability"
+        name: "{{ slo_name }}"
+        check_group_uid: "{{ group_uid }}"
+        target_pct: 99.9
+        exclude_maintenance: true
+      register: r
+    - name: Update again
+      fclairamb.solidping.slo:
+        slug: "{{ solidping_prefix }}-availability"
+        name: "{{ slo_name }}"
+        check_group_uid: "{{ group_uid }}"
+        target_pct: 99.9
+        exclude_maintenance: true
+      register: r2
+    - name: Assert the update is idempotent
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.diff.after.targetPct == 99.9
+          - r2 is not changed
+
+    - name: Read the SLO by name
+      fclairamb.solidping.slo_info:
+        name: "{{ slo_name }}"
+      register: r
+    - name: Assert it reads back
+      ansible.builtin.assert:
+        that:
+          - r.slos | length == 1
+          - r.slos[0].targetPct == 99.9
+          - r.slos[0].timezone == 'Europe/Paris'
+    - name: The check filter no longer matches (the scope moved to the group)
+      fclairamb.solidping.slo_info:
+        check_uid: "{{ solidping_prefix }}-web"
+      register: r2
+    - name: Assert the filter is empty
+      ansible.builtin.assert:
+        that: [r2.slos | length == 0]
+    - name: Read a missing SLO
+      fclairamb.solidping.slo_info:
+        slug: "{{ solidping_prefix }}-missing"
+      register: r
+    - name: Assert the missing SLO reads as empty
+      ansible.builtin.assert:
+        that: [r.slos | length == 0]
+
+    - name: Delete (check mode)
+      fclairamb.solidping.slo:
+        name: "{{ slo_name }}"
+        state: absent
+      check_mode: true
+      register: r
+    - name: Delete
+      fclairamb.solidping.slo:
+        name: "{{ slo_name }}"
+        state: absent
+      register: r2
+    - name: Delete again
+      fclairamb.solidping.slo:
+        name: "{{ slo_name }}"
+        state: absent
+      register: r3
+    - name: Assert deletion is idempotent
+      ansible.builtin.assert:
+        that: [r is changed, r2 is changed, r3 is not changed]
+  always:
+    - name: Delete the SLO
+      fclairamb.solidping.slo:
+        url: "{{ solidping_url }}"
+        org: "{{ solidping_org }}"
+        token: "{{ solidping_token }}"
+        name: "{{ slo_name }}"
+        state: absent
+      ignore_errors: true
+    - name: Delete the check group
+      ansible.builtin.uri:
+        url: "{{ solidping_url }}/api/v1/orgs/{{ solidping_org }}/check-groups/{{ group_uid }}"
+        method: DELETE
+        headers:
+          Authorization: "Bearer {{ solidping_token }}"
+        status_code: [200, 204, 404]
+      ignore_errors: true
+    - name: Delete the check
+      fclairamb.solidping.check:
+        url: "{{ solidping_url }}"
+        org: "{{ solidping_org }}"
+        token: "{{ solidping_token }}"
+        slug: "{{ solidping_prefix }}-web"
+        state: absent
+      ignore_errors: true
