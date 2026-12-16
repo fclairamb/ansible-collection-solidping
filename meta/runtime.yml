@@ -24,3 +24,5 @@ action_groups:
     - severity_info
     - event_feed
     - event_feed_info
+    - org_parameter
+    - org_parameter_info
