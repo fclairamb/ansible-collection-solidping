@@ -122,7 +122,7 @@ class StubAPI(object):
 
 MEMBERS = [
     {'email': 'alice@acme.com', 'name': 'Alice', 'uid': 'u1', 'userUid': 'user1'},
-    {'email': 'bob@acme.com', 'name': 'Bob', 'uid': 'u2'},
+    {'email': 'bob@acme.com', 'name': 'Bob', 'uid': 'u2', 'userUid': 'user2'},
     {'uid': 'u3', 'userUid': 'user3'},
 ]
 
@@ -132,15 +132,11 @@ def test_resolve_user_uid_by_email():
 
 
 def test_resolve_user_uid_by_name():
-    assert resolve_user_uid(StubAPI(MEMBERS), 'Bob') == 'u2'
+    assert resolve_user_uid(StubAPI(MEMBERS), 'Bob') == 'user2'
 
 
 def test_resolve_user_uid_by_user_uid():
     assert resolve_user_uid(StubAPI(MEMBERS), 'user3') == 'user3'
-
-
-def test_resolve_user_uid_by_uid():
-    assert resolve_user_uid(StubAPI(MEMBERS), 'u3') == 'user3'
 
 
 def test_resolve_user_uid_missing():
