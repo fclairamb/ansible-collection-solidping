@@ -30,3 +30,5 @@ action_groups:
     - private_region_info
     - escalation_policy
     - escalation_policy_info
+    - on_call_schedule
+    - on_call_schedule_info
