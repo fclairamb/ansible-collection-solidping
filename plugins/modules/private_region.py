@@ -41,6 +41,8 @@ options:
     description:
       - Display name of the region. Defaults to the O(slug).
       - Not clearable - once set, it can only be changed to another name.
+      - Leading and trailing whitespace is stripped before the name is sent
+        and compared; the server trims it too.
     type: str
   emoji:
     description:
@@ -115,8 +117,11 @@ def find_region(api, slug):
 def validate(module, params):
     if not SLUG_RE.match(params['slug']):
         module.fail_json(msg='slug must be 2 to 30 lowercase letters, digits or hyphens, starting with a letter')
-    if params['name'] is not None and not params['name'].strip():
-        module.fail_json(msg='name cannot be empty or blank')
+    if params['name'] is not None:
+        if not params['name'].strip():
+            module.fail_json(msg='name cannot be empty or blank')
+        if len(params['name'].strip()) > 100:
+            module.fail_json(msg='name cannot be longer than 100 characters')
     if params['emoji'] is not None and len(params['emoji']) > 16:
         module.fail_json(msg='emoji cannot be longer than 16 characters')
 
@@ -155,7 +160,9 @@ def main():
                 module.exit_json(changed=False, private_region={})
             delete_region(api, module, current)
 
-        name = params['name']
+        # The server trims the name on update, so compare and send the stripped
+        # value, or a padded name would report changed forever.
+        name = params['name'].strip() if params['name'] is not None else None
         emoji = params['emoji']
 
         if current is None:
@@ -178,7 +185,7 @@ def main():
             module.exit_json(changed=True, private_region=find_region(api, params['slug']), diff=diff)
 
         changes = {}
-        if name is not None and name != current.get('name'):
+        if name is not None and name != (current.get('name') or '').strip():
             changes['name'] = name
         if emoji is not None:
             # The API cannot clear the emoji: an empty string resets it to the

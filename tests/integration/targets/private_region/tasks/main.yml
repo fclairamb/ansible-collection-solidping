@@ -78,6 +78,26 @@
           - r2.private_region.emoji == '🔥'
           - r3 is not changed
 
+    - name: Update with a padded name (check mode)
+      fclairamb.solidping.private_region:
+        slug: "{{ slug }}"
+        name: "  Renamed region  "
+      check_mode: true
+      register: r
+
+    - name: Update with a padded name
+      fclairamb.solidping.private_region:
+        slug: "{{ slug }}"
+        name: "  Renamed region  "
+      register: r2
+
+    - name: Assert the name whitespace is normalized
+      ansible.builtin.assert:
+        that:
+          - r is not changed
+          - r2 is not changed
+          - r2.private_region.name == 'Renamed region'
+
     - name: Reset the emoji with an empty string
       fclairamb.solidping.private_region:
         slug: "{{ slug }}"
