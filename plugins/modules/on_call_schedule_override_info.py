@@ -69,20 +69,8 @@ from ansible_collections.fclairamb.solidping.plugins.module_utils.solidping impo
     SolidPingAPI,
     SolidPingError,
     fail_api,
-    find_one,
     solidping_argument_spec,
 )
-
-
-def resolve_schedule_uid(api, ref):
-    """Uid of an on-call schedule given by uid or name."""
-    schedule = api.get_or_none(api.org_path('on-call-schedules', ref))
-    if schedule is not None and schedule.get('uid'):
-        return schedule['uid']
-    schedule = find_one(api.list(api.org_path('on-call-schedules')), 'name', ref, 'on-call schedules')
-    if schedule is None:
-        raise SolidPingError('no on-call schedule with the uid or name `{0}`'.format(ref), status=404)
-    return schedule['uid']
 
 
 def main():
@@ -99,7 +87,7 @@ def main():
     api = SolidPingAPI(module)
 
     try:
-        schedule_uid = resolve_schedule_uid(api, module.params['schedule'])
+        schedule_uid = api.resolve_on_call_schedule_uid(module.params['schedule'])
         overrides = api.list(api.org_path('on-call-schedules', schedule_uid, 'overrides'))
         if module.params['uid']:
             uid = module.params['uid'].lower()
