@@ -21,10 +21,13 @@ covered:
     listMaintenanceWindowChecks, setMaintenanceWindowChecks]
   notification_channel: [createChannel, getChannel, updateChannel, deleteChannel]
   notification_channel_info: [getChannel, listChannels]
-  on_call_schedule: [createOncallSchedule, getOncallSchedule, updateOncallSchedule, deleteOncallSchedule]
+  on_call_schedule: [createOncallSchedule, getOncallSchedule, updateOncallSchedule, deleteOncallSchedule,
+    enableOncallIcalFeed, disableOncallIcalFeed, rotateOncallIcalFeed]
   on_call_schedule_info: [getOncallSchedule]
   on_call_schedule_override: [listOncallOverrides, createOncallOverride, deleteOncallOverride]
+  org_default_regions: [getOrgDefaultRegions, setOrgDefaultRegions]
   org_parameter: [listOrgParameters, getOrgParameter, setOrgParameter, deleteOrgParameter]
+  org_settings: [getOrgSettings, updateOrgSettings]
   report_schedule: [createReportSchedule, getReportSchedule, updateReportSchedule, deleteReportSchedule]
   severity: [createSeverity, getSeverity, updateSeverity, deleteSeverity]
   severity_info: [getSeverity]
@@ -38,13 +41,8 @@ covered:
   team: [createTeam, getTeam, updateTeam, deleteTeam, addTeamMember, removeTeamMember, setTeamLink, removeTeamLink]
   team_info: [getTeam]
 gaps:
-- note: 'Organization settings (2FA requirement, session length, default escalation policy, ...): a solidping_org_settings
-    resource.'
-  operations: [getOrgSettings, updateOrgSettings]
 - note: Organization profile (name) and logo.
   operations: [updateOrgProfile, uploadOrgLogo, deleteOrgLogo]
-- note: 'Default regions of new checks: a solidping_org_default_regions resource.'
-  operations: [getOrgDefaultRegions, setOrgDefaultRegions]
 - note: 'Organization members and invitations: solidping_member, solidping_invitation.'
   operations: [listMembers, addMember, getMember, updateMember, removeMember, listInvitations, createInvitation,
     deleteInvitation]
@@ -56,8 +54,6 @@ gaps:
   operations: [listStatusPageSubscribers, subscribeToStatusPage, createStatusPageEndpointSubscriber, removeStatusPageSubscriber]
 - note: Status page kiosk token.
   operations: [generateStatusPageKioskToken, revokeStatusPageKioskToken]
-- note: 'iCal feed of an on-call schedule: an attribute of solidping_on_call_schedule.'
-  operations: [enableOncallIcalFeed, disableOncallIcalFeed, rotateOncallIcalFeed]
 - note: 'Server-wide settings of a self-hosted instance (super admin): system parameters and regions.'
   operations: [listSystemParameters, getSystemParameter, setSystemParameter, deleteSystemParameter, getSystemRegions,
     setSystemRegions]

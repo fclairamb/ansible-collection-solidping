@@ -75,6 +75,22 @@ options:
       - When omitted, the roster is left as it is; an empty list clears it.
     type: list
     elements: str
+  ical_enabled:
+    description:
+      - Publish the schedule as an iCal feed calendars can subscribe to. Turning it off makes the feed
+        URL answer C(410).
+      - The URL embeds a secret the server shows once, when the feed is turned on or rotated. The
+        module returns it in C(on_call_schedule.icalFeedUrl) on that run only.
+      - When omitted, the feed is left as it is.
+    type: bool
+    version_added: 0.2.0
+  ical_rotate:
+    description:
+      - Give the feed a new URL, which revokes the old one. Rotates on every run where it is V(true),
+        so the task then always reports a change. Needs the feed on.
+    type: bool
+    default: false
+    version_added: 0.2.0
 '''
 
 EXAMPLES = r'''
@@ -116,6 +132,7 @@ on_call_schedule:
   description:
     - "The schedule as the server returns it, with its roster (C(userUids)) and who is currently
       on call (C(currentlyOnCall)). In check mode, the predicted schedule."
+    - C(icalFeedUrl) is the URL of the iCal feed, only on the run that turns the feed on or rotates it.
     - Empty when O(state=absent).
   returned: always
   type: dict
@@ -212,6 +229,44 @@ def update_body(params, roster):
     return body
 
 
+def ical_action(params, enabled):
+    """What to do with the iCal feed: None, 'enable', 'rotate' or 'disable'."""
+    want = params['ical_enabled']
+    if want is None:
+        want = enabled
+    if want and not enabled:
+        return 'enable'
+    if not want and enabled:
+        return 'disable'
+    if want and params['ical_rotate']:
+        return 'rotate'
+    return None
+
+
+def finish(module, api, schedule, changed, diff, enabled):
+    """Bring the iCal feed of the schedule in line with the task, then exit."""
+    params = module.params
+    if params['ical_rotate'] and params['ical_enabled'] is False:
+        module.fail_json(msg='ical_rotate needs the iCal feed on, but ical_enabled is false')
+    action = ical_action(params, enabled)
+    if action is None and params['ical_rotate']:
+        module.fail_json(msg='ical_rotate needs the iCal feed on: set ical_enabled')
+    result = dict(schedule)
+    if action is not None:
+        changed = True
+        diff['before']['icalEnabled'] = enabled
+        diff['after']['icalEnabled'] = action != 'disable'
+        result['icalEnabled'] = action != 'disable'
+        if not module.check_mode:
+            path = api.org_path('on-call-schedules', schedule['uid'], 'ical-feed', action)
+            feed = api.request('POST', path)
+            if feed and feed.get('url'):
+                result['icalFeedUrl'] = api.base_url + feed['url']
+    if changed:
+        module.exit_json(changed=True, on_call_schedule=result, diff=diff)
+    module.exit_json(changed=False, on_call_schedule=result)
+
+
 def main():
     argument_spec = dict(
         state=dict(type='str', default='present', choices=['present', 'absent']),
@@ -224,6 +279,8 @@ def main():
         handoff_weekday=dict(type='int'),
         start_at=dict(type='str'),
         user_uids=dict(type='list', elements='str'),
+        ical_enabled=dict(type='bool'),
+        ical_rotate=dict(type='bool', default=False),
     )
     argument_spec.update(solidping_argument_spec())
 
@@ -261,9 +318,9 @@ def main():
             body = create_body(params, roster)
             diff = dict(before={}, after=dict(body))
             if module.check_mode:
-                module.exit_json(changed=True, on_call_schedule=body, diff=diff)
+                finish(module, api, body, True, diff, False)
             schedule = api.request('POST', api.org_path('on-call-schedules'), body)
-            module.exit_json(changed=True, on_call_schedule=schedule, diff=diff)
+            finish(module, api, schedule, True, diff, False)
 
         if params['rotation_type'] != current.get('rotationType'):
             # The API cannot switch the rotation type in place (a weekly schedule keeps its
@@ -275,24 +332,25 @@ def main():
                 predicted = dict(current, **body)
                 predicted.pop('createdAt', None)
                 predicted.pop('updatedAt', None)
-                module.exit_json(changed=True, on_call_schedule=predicted, diff=diff)
+                finish(module, api, predicted, True, diff, False)
             api.delete(api.org_path('on-call-schedules', current['uid']))
             schedule = api.request('POST', api.org_path('on-call-schedules'), body)
-            module.exit_json(changed=True, on_call_schedule=schedule, diff=diff)
+            finish(module, api, schedule, True, diff, False)
 
         body = update_body(params, roster)
         changes = changed_fields(current, body, {'startAt': same_timestamp})
         if roster is not None and not same_value(roster, current.get('userUids')):
             changes['userUids'] = roster
 
+        enabled = bool(current.get('icalEnabled'))
         if not changes:
-            module.exit_json(changed=False, on_call_schedule=current)
+            finish(module, api, current, False, dict(before={}, after={}), enabled)
 
         diff = diff_of(current, changes)
         if module.check_mode:
-            module.exit_json(changed=True, on_call_schedule=dict(current, **changes), diff=diff)
+            finish(module, api, dict(current, **changes), True, diff, enabled)
         schedule = api.request('PATCH', api.org_path('on-call-schedules', current['uid']), changes)
-        module.exit_json(changed=True, on_call_schedule=schedule, diff=diff)
+        finish(module, api, schedule, True, diff, enabled)
     except SolidPingError as e:
         fail_api(module, e)
 

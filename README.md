@@ -27,6 +27,8 @@ parameters and private regions.
 | `team` / `team_info` | Teams, their members and entity links |
 | `event_feed` / `event_feed_info` | Event feeds (Atom) |
 | `org_parameter` / `org_parameter_info` | Organization parameters (`${param:key}`) |
+| `org_settings` | Settings of the organization (two-factor requirement, session length, default escalation policy, ...) |
+| `org_default_regions` | Regions a check created without regions runs from |
 | `private_region` / `private_region_info` | Private agent regions |
 
 The modules mirror the resources of the [Terraform provider](https://github.com/fclairamb/terraform-provider-solidping).
