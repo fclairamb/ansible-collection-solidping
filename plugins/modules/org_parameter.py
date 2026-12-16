@@ -45,8 +45,10 @@ options:
   secret:
     description:
       - Whether the value is a secret. Secrets are write-only, the server never returns them.
+      - When creating, an omitted O(secret) defaults to V(true). When updating, an omitted O(secret)
+        keeps the current flag of the parameter (the module always sends the effective flag, as the
+        server itself would turn the parameter into a secret one).
     type: bool
-    default: true
   value_update:
     description:
       - V(on_create) sends O(value) only when the parameter is created (mirrors the C(password_update)
@@ -126,7 +128,7 @@ def main():
         state=dict(type='str', default='present', choices=['present', 'absent']),
         key=dict(type='str', required=True, no_log=True),
         value=dict(type='str', no_log=True),
-        secret=dict(type='bool', default=True),
+        secret=dict(type='bool'),
         value_update=dict(type='str', default='on_create', choices=['on_create', 'always'], no_log=False),
     )
     argument_spec.update(solidping_argument_spec())
@@ -159,16 +161,20 @@ def main():
             module.exit_json(changed=True, parameter={},
                              diff=dict(before=mask_secrets(current, ['value']), after={}))
 
-        # Build the changes (API keys) from the task.
+        # Build the changes (API keys) from the task. An omitted `secret` keeps the current
+        # flag on an update and defaults to `true` on a create (the server would otherwise
+        # turn a plain parameter into a secret one when the flag is absent from the PUT).
         changes = {}
         rotate = False
         if current is None:
             if params['value'] is None:
                 module.fail_json(msg='creating the parameter `{0}` needs: value'.format(key))
-            changes = {'value': params['value'], 'secret': params['secret']}
+            effective_secret = params['secret'] if params['secret'] is not None else True
+            changes = {'value': params['value'], 'secret': effective_secret}
         else:
-            if params['secret'] != current.get('secret'):
-                changes['secret'] = params['secret']
+            effective_secret = params['secret'] if params['secret'] is not None else current.get('secret')
+            if effective_secret != current.get('secret'):
+                changes['secret'] = effective_secret
             if current.get('secret'):
                 # The value is write-only: sent again only on an explicit rotation.
                 if params['value'] is not None and params['value_update'] == 'always':
@@ -187,8 +193,9 @@ def main():
 
         body = dict(changes)
         if current is not None:
-            # An omitted `secret` defaults the parameter back to a secret one.
-            body['secret'] = params['secret']
+            # Always send the effective secret: an absent flag would make the server
+            # turn the parameter into a secret one.
+            body['secret'] = effective_secret
         diff = diff_of(current or {}, changes, ['value'])
         if module.check_mode:
             predicted = dict(current or {})

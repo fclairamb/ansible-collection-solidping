@@ -89,24 +89,27 @@
           - r.parameter.value is defined
           - not r.parameter.secret
 
-    - name: Change the plain value
+    - name: Change the plain value, omitting the secret flag
       fclairamb.solidping.org_parameter:
         key: "{{ plain_key }}"
         value: world
-        secret: false
       register: r
-    - name: Change the plain value again
+    - name: Assert the plain parameter kept its plain flag
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.parameter.value is defined
+          - not r.parameter.secret
+    - name: Change the plain value again, omitting the secret flag
       fclairamb.solidping.org_parameter:
         key: "{{ plain_key }}"
         value: world
-        secret: false
       register: r2
     - name: Assert the plain value update is idempotent
       ansible.builtin.assert:
         that:
-          - r is changed
           - r2 is not changed
-          - r.parameter.value is defined
+          - r2.parameter.value is defined
 
     - name: Read the parameters (check mode)
       fclairamb.solidping.org_parameter_info:
@@ -126,6 +129,19 @@
           - one.parameters[0].value is defined
           - all.parameters | selectattr('secret') | list | length >= 1
           - all.parameters | rejectattr('secret') | list | length >= 1
+
+    - name: Update the secret parameter omitting the secret flag
+      fclairamb.solidping.org_parameter:
+        key: "{{ secret_key }}"
+        value: third-secret
+        value_update: always
+      register: r
+    - name: Assert the secret parameter stayed secret
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.parameter.secret
+          - r.parameter.value is not defined
 
     - name: A reserved key is refused
       fclairamb.solidping.org_parameter:
