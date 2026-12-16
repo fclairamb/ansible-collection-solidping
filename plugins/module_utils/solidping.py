@@ -219,13 +219,13 @@ def resolve_user_uid(api, ref):
         member = find_one(members, 'name', ref, 'members')
     if member is None:
         for member in members:
-            if ref in (member.get('uid'), member.get('userUid')):
+            if member.get('userUid') == ref:
                 break
         else:
             member = None
     if member is None:
         raise SolidPingError('no organization member with the email, name or uid `{0}`'.format(ref), status=404)
-    return member.get('userUid') or member['uid']
+    return member['userUid']
 
 
 def find_one(items, key, value, what):
