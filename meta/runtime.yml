@@ -20,3 +20,5 @@ action_groups:
     - slo_info
     - report_schedule
     - report_schedule_info
+    - severity
+    - severity_info

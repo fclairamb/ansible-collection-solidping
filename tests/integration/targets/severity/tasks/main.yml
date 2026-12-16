@@ -1,0 +1,242 @@
+---
+- name: Severity module
+  module_defaults:
+    group/fclairamb.solidping.solidping:
+      url: "{{ solidping_url }}"
+      org: "{{ solidping_org }}"
+      token: "{{ solidping_token }}"
+  vars:
+    slug_a: "{{ solidping_prefix }}-sev-a"
+    name_a: "{{ solidping_prefix }} severity a"
+    slug_b: "{{ solidping_prefix }}-sev-b"
+    name_b: "{{ solidping_prefix }} severity b"
+  block:
+    - name: Read every severity to find the incumbent default
+      fclairamb.solidping.severity_info:
+      register: incumbent
+    - name: Remember the incumbent default severity uid, if any
+      ansible.builtin.set_fact:
+        incumbent_default: "{{ incumbent.severities | selectattr('isDefault', 'equalto', true) | map(attribute='uid') | list }}"
+
+    - name: Create (check mode)
+      fclairamb.solidping.severity:
+        slug: "{{ slug_a }}"
+        name: "{{ name_a }}"
+        description: Base
+        channels: [email]
+      check_mode: true
+      register: r
+    - name: Assert nothing was created
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.diff.before == {}
+          - r.diff.after.slug == slug_a
+    - name: Check the server has no prefixed severity yet
+      fclairamb.solidping.severity_info:
+        slug: "{{ slug_a }}"
+      register: info
+    - name: Assert the server list is still empty of it
+      ansible.builtin.assert:
+        that: [info.severities | length == 0]
+
+    - name: Create
+      fclairamb.solidping.severity:
+        slug: "{{ slug_a }}"
+        name: "{{ name_a }}"
+        description: Base
+        channels: [email]
+      register: r
+    - name: Create again
+      fclairamb.solidping.severity:
+        slug: "{{ slug_a }}"
+        name: "{{ name_a }}"
+        description: Base
+        channels: [email]
+      register: r2
+    - name: Assert creation
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.severity.slug == slug_a
+          - r.severity.channels == ['email']
+          - not r.severity.isDefault
+          - r2 is not changed
+
+    - name: Update (check mode)
+      fclairamb.solidping.severity:
+        uid: "{{ r.severity.uid }}"
+        name: "{{ name_a }}"
+        description: Updated
+        is_default: true
+      check_mode: true
+      register: r3
+    - name: Update
+      fclairamb.solidping.severity:
+        uid: "{{ r.severity.uid }}"
+        name: "{{ name_a }}"
+        description: Updated
+        is_default: true
+      register: r4
+    - name: Update again
+      fclairamb.solidping.severity:
+        uid: "{{ r.severity.uid }}"
+        name: "{{ name_a }}"
+        description: Updated
+        is_default: true
+      register: r5
+    - name: Assert updates and default promotion
+      ansible.builtin.assert:
+        that:
+          - r3 is changed
+          - r3.diff.after.description == 'Updated'
+          - r3.severity.isDefault
+          - r4 is changed
+          - r4.severity.isDefault
+          - r5 is not changed
+
+    - name: A second severity
+      fclairamb.solidping.severity:
+        slug: "{{ slug_b }}"
+        name: "{{ name_b }}"
+      register: rb
+
+    - name: Promote the second severity to default
+      fclairamb.solidping.severity:
+        slug: "{{ slug_b }}"
+        name: "{{ name_b }}"
+        is_default: true
+      register: rb2
+    - name: Read the first severity
+      fclairamb.solidping.severity_info:
+        slug: "{{ slug_a }}"
+      register: ra
+    - name: Assert the promotion demoted the previous default
+      ansible.builtin.assert:
+        that:
+          - rb2 is changed
+          - ra.severities | length == 1
+          - not ra.severities[0].isDefault
+
+    - name: Delete the default severity (expected to fail)
+      fclairamb.solidping.severity:
+        slug: "{{ slug_b }}"
+        name: "{{ name_b }}"
+        state: absent
+      register: rdel
+      failed_when: rdel is not failed or 'is_default' not in rdel.msg
+
+    - name: Demote the second severity
+      fclairamb.solidping.severity:
+        slug: "{{ slug_b }}"
+        name: "{{ name_b }}"
+        is_default: false
+      register: rb3
+    - name: Delete it
+      fclairamb.solidping.severity:
+        slug: "{{ slug_b }}"
+        name: "{{ name_b }}"
+        state: absent
+      register: rb4
+    - name: Delete it again
+      fclairamb.solidping.severity:
+        slug: "{{ slug_b }}"
+        name: "{{ name_b }}"
+        state: absent
+      register: rb5
+    - name: Assert the second severity is gone
+      ansible.builtin.assert:
+        that:
+          - rb3 is changed
+          - rb4 is changed
+          - rb5 is not changed
+
+    - name: Rename the slug in place
+      fclairamb.solidping.severity:
+        uid: "{{ r.severity.uid }}"
+        slug: "{{ slug_a }}-renamed"
+        name: "{{ name_a }}"
+      register: rr
+    - name: Rename again (idempotent)
+      fclairamb.solidping.severity:
+        uid: "{{ r.severity.uid }}"
+        slug: "{{ slug_a }}-renamed"
+        name: "{{ name_a }}"
+      register: rr2
+    - name: Assert the rename
+      ansible.builtin.assert:
+        that:
+          - rr is changed
+          - rr.severity.slug == slug_a + '-renamed'
+          - rr.severity.uid == r.severity.uid
+          - rr2 is not changed
+
+    - name: Clear the description
+      fclairamb.solidping.severity:
+        uid: "{{ r.severity.uid }}"
+        slug: "{{ slug_a }}-renamed"
+        name: "{{ name_a }}"
+        description: ""
+        channels: []
+      register: rc
+    - name: Assert the clearings
+      ansible.builtin.assert:
+        that:
+          - rc is changed
+          - rc.severity.description == ''
+          - rc.severity.channels == []
+
+    - name: Read every severity
+      fclairamb.solidping.severity_info:
+      register: all
+    - name: Read it by slug
+      fclairamb.solidping.severity_info:
+        slug: "{{ slug_a }}-renamed"
+      register: one
+    - name: Read it by name
+      fclairamb.solidping.severity_info:
+        name: "{{ name_a }}"
+      register: named
+    - name: Assert the reads
+      ansible.builtin.assert:
+        that:
+          - one.severities | length == 1
+          - one.severities[0].name == name_a
+          - named.severities | length == 1
+          - all.severities | selectattr('slug', 'equalto', slug_a + '-renamed') | list | length == 1
+
+    - name: Delete
+      fclairamb.solidping.severity:
+        uid: "{{ r.severity.uid }}"
+        state: absent
+      register: rd
+    - name: Delete again
+      fclairamb.solidping.severity:
+        uid: "{{ r.severity.uid }}"
+        state: absent
+      register: rd2
+    - name: Assert deletion is idempotent
+      ansible.builtin.assert:
+        that: [rd is changed, rd2 is not changed]
+  always:
+    - name: Demote any prefixed severity that is still the default
+      fclairamb.solidping.severity:
+        name: "{{ item }}"
+        is_default: false
+      loop:
+        - "{{ name_a }}"
+        - "{{ name_b }}"
+      failed_when: false
+    - name: Re-promote the incumbent default severity
+      fclairamb.solidping.severity:
+        uid: "{{ incumbent_default[0] }}"
+        is_default: true
+      when: incumbent_default | length > 0
+    - name: Delete the prefixed severities
+      fclairamb.solidping.severity:
+        name: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ name_a }}"
+        - "{{ name_b }}"
+      failed_when: false
