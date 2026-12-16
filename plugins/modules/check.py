@@ -370,6 +370,22 @@ def apply_dependencies(module, api, check_uid, desired, ops):
             api.request('POST', base, dict(parentCheckUid=want['uid'], kind=want['kind'],
                                            description=want['description']))
         except SolidPingError as e:
+            if e.status == 409:
+                # The server says the edge already exists: re-read the edges
+                # and adopt the existing one instead of failing. Adopting
+                # means patching it when the content differs, leaving it
+                # alone when it already matches.
+                edges = read_dependencies(api, check_uid, module)
+                existing = None
+                for edge in edges or []:
+                    if edge.get('parentCheck', {}).get('slug') == slug:
+                        existing = edge
+                        break
+                if existing is not None:
+                    if existing.get('kind') != want['kind'] or (existing.get('description') or '') != want['description']:
+                        api.request('PATCH', base + '/' + existing['uid'],
+                                    dict(kind=want['kind'], description=want['description']))
+                    continue
             fail_dependency(module, e, 'add', slug)
     for op in ops['patch']:
         try:
@@ -399,7 +415,12 @@ def desired_channels(api, refs):
     """The O(channels) option resolved to uids. None when omitted: unmanaged."""
     if refs is None:
         return None
-    return [resolve_channel_ref(api, ref) for ref in refs]
+    out = []
+    for ref in refs:
+        uid = resolve_channel_ref(api, ref)
+        if uid not in out:
+            out.append(uid)
+    return out
 
 
 def read_channels(api, check_uid):
@@ -485,8 +506,10 @@ def main():
             predicted = dict(body)
             if dep_desired is not None:
                 predicted['dependencies'] = predicted_dependencies(dep_desired)
+                diff['after']['dependencies'] = predicted_dependencies(dep_desired)
             if chan_desired is not None:
                 predicted['channels'] = list(chan_desired)
+                diff['after']['channels'] = sorted(chan_desired)
             if module.check_mode:
                 module.exit_json(changed=True, check=predicted, diff=diff)
             created = api.request('POST', api.org_path('checks'), body)

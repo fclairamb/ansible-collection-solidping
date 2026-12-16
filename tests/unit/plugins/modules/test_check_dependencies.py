@@ -5,6 +5,7 @@ from __future__ import absolute_import, division, print_function
 
 __metaclass__ = type
 
+from ansible_collections.fclairamb.solidping.plugins.module_utils.solidping import SolidPingError
 from ansible_collections.fclairamb.solidping.plugins.modules import check
 
 
@@ -146,3 +147,31 @@ def test_apply_dependencies_with_no_ops_only_reads():
     desired = {'db': want('db')}
     check.apply_dependencies(FakeModule(), api, 'child', desired, check.dependency_ops(desired, api.edges))
     assert [call[0] for call in api.calls] == ['GET']
+
+
+class FakeAPIWith409(FakeAPI):
+    """The first POST answers 409, as when the edge already exists."""
+
+    def request(self, method, path, body=None):
+        if method == 'POST' and not any(call[0] == 'POST' for call in self.calls):
+            self.calls.append(('POST', path, body))
+            raise SolidPingError('POST ' + path + ': conflict', status=409)
+        return super(FakeAPIWith409, self).request(method, path, body)
+
+
+def test_409_adopt_adopts_a_matching_edge():
+    api = FakeAPIWith409([edge('e1', 'db')])
+    desired = {'db': want('db')}
+    result = check.dependencies_of(check.apply_dependencies(
+        FakeModule(), api, 'child', desired, check.dependency_ops(desired, [])))
+    assert [call[0] for call in api.calls] == ['POST', 'GET', 'GET']
+    assert result == [dict(parent='db', kind='hard', description='')]
+
+
+def test_409_adopt_patches_a_differing_edge():
+    api = FakeAPIWith409([edge('e1', 'db', kind='hard', description='old')])
+    desired = {'db': want('db', kind='soft', description='now soft')}
+    result = check.dependencies_of(check.apply_dependencies(
+        FakeModule(), api, 'child', desired, check.dependency_ops(desired, [])))
+    assert [call[0] for call in api.calls] == ['POST', 'GET', 'PATCH', 'GET']
+    assert result == [dict(parent='db', kind='soft', description='now soft')]
