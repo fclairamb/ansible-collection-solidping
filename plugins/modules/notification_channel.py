@@ -39,7 +39,13 @@ options:
     type: str
   type:
     description:
-      - Channel type, for example V(webhook), V(slack), V(email), V(discord) or V(telegram).
+      - Channel type, for example V(webhook), V(email), V(discord), V(telegram), V(telegram-bot),
+        V(googlechat), V(mattermost), V(ntfy), V(pagerduty) or V(pushover).
+      - V(telegram-bot) is a chat driven by your own BotFather bot (settings C(chat_id), optional
+        C(thread_id), C(format) and C(silent); secret C(settings_sensitive.bot_token)); it needs
+        SolidPing 0.66 or later.
+      - V(slack) channels are created by installing the Slack app in SolidPing and cannot be created
+        with this module.
       - Required to create a channel. It cannot change afterwards.
     type: str
   enabled:

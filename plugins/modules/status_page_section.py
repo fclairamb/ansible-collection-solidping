@@ -48,7 +48,8 @@ options:
     type: str
   position:
     description:
-      - Position of the section in the page, from 1.
+      - Position of the section in the page (V(0) is the top). Appended after the existing sections
+        when omitted.
     type: int
   selector:
     description:

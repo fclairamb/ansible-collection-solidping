@@ -1,7 +1,9 @@
 # Ansible collection `fclairamb.solidping`
 
 Install a [SolidPing](https://www.solidping.io) server and manage what it monitors from Ansible:
-checks, notification channels, status pages and maintenance windows.
+checks, notification channels, status pages, maintenance windows, escalation policies and on-call
+schedules, SLOs, report schedules, status updates, severities, teams, event feeds, organization
+parameters and private regions.
 
 - **`fclairamb.solidping.server`**: a role that installs the release binary (amd64, arm64, riscv64)
   as a systemd service, or runs the container image, with its `SP_*` configuration.
@@ -9,11 +11,23 @@ checks, notification channels, status pages and maintenance windows.
 
 | Module | Manages |
 |---|---|
-| `check` / `check_info` | Monitoring checks (HTTP, TCP, DNS, ICMP, SSL, heartbeat, ...) |
+| `check` / `check_info` | Monitoring checks (HTTP, TCP, DNS, ICMP, SSL, heartbeat, ...), their dependencies and notification routing |
+| `check_group` / `check_group_info` | Check groups |
 | `notification_channel` / `notification_channel_info` | Webhook, Slack, email, Telegram, ... channels |
 | `status_page` / `status_page_info` | Status pages |
 | `status_page_section` / `status_page_section_info` | Sections of a page and the components they show |
+| `status_update` / `status_update_info` | Status page updates and incident timeline posts |
 | `maintenance_window` / `maintenance_window_info` | Planned maintenance |
+| `escalation_policy` / `escalation_policy_info` | Escalation policies |
+| `on_call_schedule` / `on_call_schedule_info` | On-call schedules and rotations |
+| `on_call_schedule_override` / `on_call_schedule_override_info` | On-call schedule overrides |
+| `slo` / `slo_info` | Service level objectives and their burn-rate alert policies |
+| `report_schedule` / `report_schedule_info` | Scheduled availability reports |
+| `severity` / `severity_info` | Incident severities |
+| `team` / `team_info` | Teams, their members and entity links |
+| `event_feed` / `event_feed_info` | Event feeds (Atom) |
+| `org_parameter` / `org_parameter_info` | Organization parameters (`${param:key}`) |
+| `private_region` / `private_region_info` | Private agent regions |
 
 The modules mirror the resources of the [Terraform provider](https://github.com/fclairamb/terraform-provider-solidping).
 
