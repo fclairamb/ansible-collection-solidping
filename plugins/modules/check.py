@@ -204,45 +204,40 @@ check:
     period: "00:01:00"
     labels:
       env: prod
-
-    When O(dependencies) is set, the check also has:
     dependencies:
       - parent: database
         kind: hard
         description: Fails with the database
-
-    When O(channels) is set, the check also has:
     channels:
       - 32e0f424-438d-46d0-baaa-1260e023dbba
-
-check.dependencies:
-  description:
-    - The outgoing dependencies of the check, compared by parent check slug.
-  returned: when O(dependencies) is set
-  type: list
-  elements: dict
   contains:
-    parent:
-      description: Slug of the parent check.
-      type: str
-      sample: database
-    kind:
-      description: V(hard) or V(soft).
-      type: str
-      sample: hard
-    description:
-      description: Note attached to the dependency, empty when there is none.
-      type: str
-      sample: Fails with the database
-
-check.channels:
-  description:
-    - UIDs of the notification channels of the check, as the server read them back.
-  returned: when O(channels) is set
-  type: list
-  elements: str
-  sample:
-    - 32e0f424-438d-46d0-baaa-1260e023dbba
+    dependencies:
+      description:
+        - The outgoing dependencies of the check, compared by parent check slug.
+      returned: when O(dependencies) is set
+      type: list
+      elements: dict
+      contains:
+        parent:
+          description: Slug of the parent check.
+          type: str
+          sample: database
+        kind:
+          description: V(hard) or V(soft).
+          type: str
+          sample: hard
+        description:
+          description: Note attached to the dependency, empty when there is none.
+          type: str
+          sample: Fails with the database
+    channels:
+      description:
+        - UIDs of the notification channels of the check, as the server read them back.
+      returned: when O(channels) is set
+      type: list
+      elements: str
+      sample:
+        - 32e0f424-438d-46d0-baaa-1260e023dbba
 '''
 
 from ansible.module_utils.basic import AnsibleModule
