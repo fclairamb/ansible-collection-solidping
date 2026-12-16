@@ -13,7 +13,8 @@ short_description: Manage a SolidPing check group
 version_added: 0.2.0
 description:
   - Create, update or delete a check group, to organize checks and assign them a shared escalation policy.
-  - The group is identified by O(slug), or by O(uid) to rename it.
+  - The group is identified by O(slug), or by O(uid) to rename it. When both are omitted, it is found
+    by O(name), and created if absent.
   - The group's derived status (V(up), V(down), ...) is computed by the server from its member checks;
     read it with M(fclairamb.solidping.check_group_info).
   - Deleting a group does not detach its members. The API keeps the group UID in the member checks'
@@ -36,7 +37,8 @@ options:
   slug:
     description:
       - URL-friendly identifier, unique in the organization (3-100 characters). Identifies the group
-        unless O(uid) is set. Derived from O(name) when omitted at creation.
+        unless O(uid) is set. Derived from O(name) when omitted at creation. Left untouched when
+        omitted on an existing group.
     type: str
   uid:
     description:
@@ -44,7 +46,8 @@ options:
     type: str
   name:
     description:
-      - Display name. Required to create a group.
+      - Display name. Required to create a group. When O(uid) and O(slug) are omitted, identifies the
+        group by name (creating it if absent), so an O(name)-only task is idempotent.
     type: str
   description:
     description:
@@ -52,9 +55,10 @@ options:
     type: str
   sort_order:
     description:
-      - Position of the group in the UI. Defaults to 0. Only used when the group is created
-        (the SolidPing API silently resets it to 0 on update), so changing it on an existing group
-        is an error. To change it, delete the group and create it again with the desired position.
+      - Position of the group in the UI. Only used when the group is created (on update the SolidPing
+        API ignores it and re-normalizes the groups' sort order to gaps of 2), so changing it on an
+        existing group is an error. To change it, delete the group and create it again with the
+        desired position.
     type: int
   escalation_policy_uid:
     description:
@@ -76,6 +80,11 @@ EXAMPLES = r'''
   fclairamb.solidping.check_group:
     uid: "{{ group.uid }}"
     name: Acme public API
+
+- name: Create or update a group identified only by its name
+  fclairamb.solidping.check_group:
+    name: Acme internal
+    description: Checks of the Acme internal services
 
 - name: Remove an old group
   fclairamb.solidping.check_group:
@@ -109,6 +118,7 @@ from ansible_collections.fclairamb.solidping.plugins.module_utils.solidping impo
     changed_fields,
     diff_of,
     fail_api,
+    find_one,
     solidping_argument_spec,
 )
 
@@ -127,17 +137,22 @@ def main():
 
     module = AnsibleModule(
         argument_spec=argument_spec,
-        required_one_of=[('slug', 'uid')],
+        required_one_of=[('slug', 'uid', 'name')],
         supports_check_mode=True,
     )
     params = module.params
     api = SolidPingAPI(module)
 
     try:
-        ref = params['uid'] or params['slug']
-        current = api.get_or_none(api.org_path('check-groups', ref))
-        if params['uid'] and current is None and params['state'] == 'present':
-            module.fail_json(msg='no check group with the uid `{0}`'.format(params['uid']))
+        if params['uid'] or params['slug']:
+            ref = params['uid'] or params['slug']
+            current = api.get_or_none(api.org_path('check-groups', ref))
+            if params['uid'] and current is None and params['state'] == 'present':
+                module.fail_json(msg='no check group with the uid `{0}`'.format(params['uid']))
+        else:
+            # Name-only: find the group by name, so the task is idempotent.
+            current = find_one(api.list(api.org_path('check-groups')),
+                               'name', params['name'], 'check groups')
 
         if params['state'] == 'absent':
             if current is None:
@@ -146,7 +161,8 @@ def main():
                 api.delete(api.org_path('check-groups', current['uid']))
             module.exit_json(changed=True, check_group={}, diff=dict(before=current, after={}))
 
-        # The server silently resets sortOrder to 0 on every update, so it is create-only.
+        # On update the server ignores sortOrder and re-normalizes the groups' sort order
+        # to gaps of 2, so it is create-only.
         if params['sort_order'] is not None and current is not None \
                 and params['sort_order'] != current.get('sortOrder'):
             module.fail_json(
@@ -174,15 +190,12 @@ def main():
 
         desired = {
             'name': params['name'],
-            'slug': params['slug'],
             'description': params['description'],
             'escalationPolicyUid': params['escalation_policy_uid'],
         }
+        if params['slug'] is not None:
+            desired['slug'] = params['slug']
         changes = changed_fields(current, desired)
-        # An empty string clears these fields (the server reads null back as "").
-        for key in ('description', 'escalationPolicyUid'):
-            if changes.get(key) == '':
-                changes[key] = ''
         if not changes:
             module.exit_json(changed=False, check_group=current)
 

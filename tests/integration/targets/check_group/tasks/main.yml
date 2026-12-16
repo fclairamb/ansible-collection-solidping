@@ -6,6 +6,7 @@
       token: "{{ solidping_token }}"
   vars:
     slug: "{{ solidping_prefix }}-api"
+    name_only_name: "{{ solidping_prefix }} Acme internal"
     spec: &spec
       slug: "{{ solidping_prefix }}-api"
       name: Acme API
@@ -86,6 +87,39 @@
       ansible.builtin.assert:
         that: [r is not changed]
 
+    - name: Create by name only (check mode)
+      fclairamb.solidping.check_group:
+        name: "{{ name_only_name }}"
+        description: Checks of the Acme internal services
+      check_mode: true
+      register: r
+    - name: Assert a creation is predicted
+      ansible.builtin.assert:
+        that: [r is changed]
+
+    - name: Create by name only
+      fclairamb.solidping.check_group:
+        name: "{{ name_only_name }}"
+        description: Checks of the Acme internal services
+      register: r
+    - name: Assert it was created
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.check_group.name == name_only_name
+          - r.check_group.slug is defined
+          - r.check_group.slug | length > 0
+          - r.check_group.description == 'Checks of the Acme internal services'
+
+    - name: Create by name only again
+      fclairamb.solidping.check_group:
+        name: "{{ name_only_name }}"
+        description: Checks of the Acme internal services
+      register: r
+    - name: Assert it is idempotent
+      ansible.builtin.assert:
+        that: [r is not changed]
+
     - name: Try to change sort_order
       fclairamb.solidping.check_group:
         uid: "{{ uid }}"
@@ -145,8 +179,16 @@
       ansible.builtin.assert:
         that: [r is not changed]
   always:
-    - name: Clean up the check group
+    - name: Clean up the check groups
       fclairamb.solidping.check_group:
-        slug: "{{ slug }}"
+        slug: "{{ item }}"
+        state: absent
+      ignore_errors: true
+      loop:
+        - "{{ slug }}"
+        - "{{ solidping_prefix }}-acme-internal"
+    - name: Clean up the name-only group
+      fclairamb.solidping.check_group:
+        name: "{{ name_only_name }}"
         state: absent
       ignore_errors: true
