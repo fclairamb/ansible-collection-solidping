@@ -1,0 +1,235 @@
+- name: Team module
+  module_defaults:
+    group/fclairamb.solidping.solidping:
+      url: "{{ solidping_url }}"
+      org: "{{ solidping_org }}"
+      token: "{{ solidping_token }}"
+  vars:
+    team_name: "{{ solidping_prefix }} on-call"
+    group_name: "{{ solidping_prefix }} production"
+    group_url: "{{ solidping_url }}/api/v1/orgs/{{ solidping_org }}/check-groups"
+    team_url: "{{ solidping_url }}/api/v1/orgs/{{ solidping_org }}/teams"
+    team_headers:
+      Authorization: "Bearer {{ solidping_token }}"
+      Content-Type: application/json
+  block:
+    # A check group to link the team to (the check_group module is not on this branch).
+    - name: Create the check group used for links
+      ansible.builtin.uri:
+        url: "{{ group_url }}"
+        method: POST
+        headers: "{{ team_headers }}"
+        body_format: json
+        body:
+          name: "{{ group_name }}"
+        status_code: 201
+      register: cg
+
+    - name: Create (check mode)
+      fclairamb.solidping.team:
+        name: "{{ team_name }}"
+        description: Wakes up when the checks fail
+      check_mode: true
+      register: r
+    - name: Assert creation is predicted
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.team.name == team_name
+
+    - name: Create with a member and a link
+      fclairamb.solidping.team:
+        name: "{{ team_name }}"
+        description: Wakes up when the checks fail
+        members: [test@test.com]
+        links:
+          - entity_type: check_group
+            entity_uid: "{{ cg.json.slug }}"
+            access: view
+      register: r
+    - name: Assert creation
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.team.name == team_name
+          - r.team.members | length == 1
+          - r.team.members.0.email == 'test@test.com'
+          - r.team.links | length == 1
+          - r.team.links.0.access == 'view'
+          - r.team.links.0.entityName == group_name
+
+    - name: Create again
+      fclairamb.solidping.team:
+        name: "{{ team_name }}"
+        description: Wakes up when the checks fail
+        members: [test@test.com]
+        links:
+          - entity_type: check_group
+            entity_uid: "{{ cg.json.slug }}"
+            access: view
+      register: r
+    - name: Assert creation is idempotent
+      ansible.builtin.assert:
+        that:
+          - r is not changed
+
+    - name: Remember the server-derived slug
+      ansible.builtin.set_fact:
+        team_slug: "{{ r.team.slug }}"
+
+    - name: Read it back
+      fclairamb.solidping.team_info:
+        slug: "{{ team_slug }}"
+      register: r
+    - name: Assert the info module sees the team
+      ansible.builtin.assert:
+        that:
+          - r.teams | length == 1
+          - r.teams.0.name == team_name
+          - r.teams.0.members | length == 1
+
+    - name: Find it by name (list lookup)
+      fclairamb.solidping.team_info:
+        name: "{{ team_name }}"
+      register: r
+    - name: Assert the name lookup finds the team
+      ansible.builtin.assert:
+        that:
+          - r.teams | length == 1
+
+    - name: Update (check mode)
+      fclairamb.solidping.team:
+        slug: "{{ team_slug }}"
+        description: Keeps the service up
+        links:
+          - entity_type: check_group
+            entity_uid: "{{ cg.json.slug }}"
+            access: edit
+      check_mode: true
+      register: r
+    - name: Assert the update is predicted
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.diff.after.description == 'Keeps the service up'
+          - r.team.links.0.access == 'edit'
+
+    - name: Change the access and the description
+      fclairamb.solidping.team:
+        slug: "{{ team_slug }}"
+        description: Keeps the service up
+        links:
+          - entity_type: check_group
+            entity_uid: "{{ cg.json.slug }}"
+            access: edit
+      register: r
+    - name: Assert the update
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.team.description == 'Keeps the service up'
+          - r.team.links.0.access == 'edit'
+
+    - name: Update again
+      fclairamb.solidping.team:
+        slug: "{{ team_slug }}"
+        description: Keeps the service up
+        links:
+          - entity_type: check_group
+            entity_uid: "{{ cg.json.uid }}"
+            access: edit
+      register: r
+    - name: Assert the update is idempotent (the link matched by uid)
+      ansible.builtin.assert:
+        that:
+          - r is not changed
+
+    - name: Add another member is predicted without writes
+      fclairamb.solidping.team:
+        slug: "{{ team_slug }}"
+        members: [test@test.com]
+      check_mode: true
+      register: r
+    - name: Assert the roster is untouched in check mode
+      ansible.builtin.assert:
+        that:
+          - r is not changed
+
+    - name: Remove every member
+      fclairamb.solidping.team:
+        slug: "{{ team_slug }}"
+        members: []
+      register: r
+    - name: Assert the roster is empty
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.team.members | length == 0
+
+    - name: The empty roster is idempotent
+      fclairamb.solidping.team:
+        slug: "{{ team_slug }}"
+        members: []
+      register: r
+    - name: Assert no change
+      ansible.builtin.assert:
+        that:
+          - r is not changed
+
+    - name: Remove every link
+      fclairamb.solidping.team:
+        slug: "{{ team_slug }}"
+        links: []
+      register: r
+    - name: Assert the links are gone
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.team.links | length == 0
+
+    - name: Delete (check mode)
+      fclairamb.solidping.team:
+        slug: "{{ team_slug }}"
+        state: absent
+      check_mode: true
+      register: r
+    - name: Assert the deletion is predicted
+      ansible.builtin.assert:
+        that:
+          - r is changed
+
+    - name: Delete
+      fclairamb.solidping.team:
+        slug: "{{ team_slug }}"
+        state: absent
+      register: r
+    - name: Assert the deletion
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.team == {}
+
+    - name: Delete again
+      fclairamb.solidping.team:
+        slug: "{{ team_slug }}"
+        state: absent
+      register: r
+    - name: Assert the deletion is idempotent
+      ansible.builtin.assert:
+        that:
+          - r is not changed
+
+  always:
+    - name: Remove the team
+      fclairamb.solidping.team:
+        name: "{{ team_name }}"
+        state: absent
+      ignore_errors: true
+
+    - name: Remove the check group
+      ansible.builtin.uri:
+        url: "{{ group_url }}/{{ cg.json.uid }}"
+        method: DELETE
+        headers: "{{ team_headers }}"
+        status_code: 204
+      ignore_errors: true
