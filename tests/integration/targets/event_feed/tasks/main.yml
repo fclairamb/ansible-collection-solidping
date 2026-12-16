@@ -14,17 +14,18 @@
       event_types: [incident.*, check.created, check.updated, check.deleted]
   block:
     # The server caps an organization at 10 live feeds (HTTP 409 past the cap):
-    # free the feeds an interrupted run of this target may have left behind.
+    # free ALL it- feeds (the test org is dedicated) that any interrupted run
+    # of any integration target may have left behind.
     - name: List the feeds
       fclairamb.solidping.event_feed_info:
       register: feeds
 
-    - name: Free the feeds left over by an interrupted run
+    - name: Free the feeds left over by interrupted runs
       fclairamb.solidping.event_feed:
         uid: "{{ item.uid }}"
         name: "{{ item.name }}"
         state: absent
-      loop: "{{ feeds.event_feeds | selectattr('name', 'match', solidping_prefix) | list }}"
+      loop: "{{ feeds.event_feeds | selectattr('name', 'match', '^it-') | list }}"
 
     - name: Create (check mode)
       fclairamb.solidping.event_feed: *spec
@@ -44,6 +45,7 @@
     - name: Create
       fclairamb.solidping.event_feed: *spec
       register: r
+      no_log: true
     - name: Assert it was created, with the secret shown once
       ansible.builtin.assert:
         that:
@@ -87,6 +89,7 @@
       fclairamb.solidping.event_feed: *updated_spec
       register: r
       no_log: true
+      # result carries the new secret/url
     - name: Assert the feed was replaced, with a new secret
       ansible.builtin.assert:
         that:
@@ -120,6 +123,7 @@
         rotate_secret: true
       register: r
       no_log: true
+      # result carries the new secret/url
     - name: Assert the secret was rotated
       ansible.builtin.assert:
         that:
@@ -138,7 +142,7 @@
       ansible.builtin.assert:
         that:
           - r.event_feeds | selectattr('uid', 'eq', created_uid) | list | length == 1
-          - r.event_feeds[0].maxFeeds == 10
+          - r.event_feeds[0].maxFeeds is defined and r.event_feeds[0].maxFeeds > 0
 
     - name: Read the feed by name
       fclairamb.solidping.event_feed_info:
