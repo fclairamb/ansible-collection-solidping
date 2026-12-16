@@ -114,6 +114,67 @@
         that:
           - r is not changed
 
+    - name: Re-running it with the reason omitted (check mode)
+      fclairamb.solidping.on_call_schedule_override:
+        schedule: "{{ sched_name }}"
+        user_uid: "{{ seeded_user_uid }}"
+        start_at: "2030-02-01T09:00:00+01:00"
+        end_at: "2030-02-01T18:00:00+01:00"
+      check_mode: true
+      register: r
+
+    - name: Assert check mode keeps the reason untouched
+      ansible.builtin.assert:
+        that:
+          - r is not changed
+          - r.on_call_schedule_override.UID == current_uid
+          - r.on_call_schedule_override.Reason == 'handover'
+
+    - name: Re-running it with the reason omitted
+      fclairamb.solidping.on_call_schedule_override:
+        schedule: "{{ sched_name }}"
+        user_uid: "{{ seeded_user_uid }}"
+        start_at: "2030-02-01T09:00:00+01:00"
+        end_at: "2030-02-01T18:00:00+01:00"
+      register: r
+
+    - name: Assert the omitted reason is preserved (no replace)
+      ansible.builtin.assert:
+        that:
+          - r is not changed
+          - r.on_call_schedule_override.UID == current_uid
+          - r.on_call_schedule_override.Reason == 'handover'
+
+    - name: Changing the reason (check mode) predicts a new uid
+      fclairamb.solidping.on_call_schedule_override:
+        schedule: "{{ sched_name }}"
+        user_uid: "{{ seeded_user_uid }}"
+        start_at: "2030-02-01T09:00:00+01:00"
+        end_at: "2030-02-01T18:00:00+01:00"
+        reason: handover2
+      check_mode: true
+      register: r
+
+    - name: Assert the predicted replacement mints a new uid
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.on_call_schedule_override.UID is none
+          - r.on_call_schedule_override.Reason == 'handover2'
+          - r.diff.before.Reason == 'handover'
+          - r.diff.after.Reason == 'handover2'
+
+    - name: The check mode replace did not touch the server
+      fclairamb.solidping.on_call_schedule_override_info:
+        schedule: "{{ sched_name }}"
+        uid: "{{ current_uid }}"
+      register: r
+    - name: Assert the server still holds the old reason
+      ansible.builtin.assert:
+        that:
+          - r.on_call_schedule_overrides | length == 1
+          - r.on_call_schedule_overrides.0.Reason == 'handover'
+
     - name: An end before the start fails
       fclairamb.solidping.on_call_schedule_override:
         schedule: "{{ sched_name }}"
@@ -138,7 +199,21 @@
           - r is not changed
           - r.on_call_schedule_overrides | length == 1
           - r.on_call_schedule_overrides.0.Reason == 'handover'
-          - r.on_call_schedule_overrides.0.UID == current_uid
+
+    - name: A malformed timestamp fails even in absent state
+      fclairamb.solidping.on_call_schedule_override:
+        schedule: "{{ sched_name }}"
+        user_uid: "{{ seeded_user_uid }}"
+        start_at: "not-a-date"
+        end_at: "2030-02-01T18:00:00+01:00"
+        state: absent
+      register: r
+      ignore_errors: true
+    - name: Assert the malformed timestamp was rejected
+      ansible.builtin.assert:
+        that:
+          - r is failed
+          - "'start_at is not an RFC 3339 timestamp' in r.msg"
 
     - name: Read one override by uid
       fclairamb.solidping.on_call_schedule_override_info:

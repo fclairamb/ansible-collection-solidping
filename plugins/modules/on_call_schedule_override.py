@@ -145,14 +145,15 @@ def check_window(module):
     """Fail early when the window is missing a bound or is not strictly increasing."""
     start = parse_timestamp(module.params['start_at'])
     end = parse_timestamp(module.params['end_at'])
-    missing = [opt for opt in ('user_uid', 'start_at', 'end_at') if module.params[opt] is None]
-    if missing:
-        module.fail_json(msg='managing an override needs: {0}'.format(', '.join(missing)))
-    if start is None:
+    if module.params['state'] == 'present':
+        missing = [opt for opt in ('user_uid', 'start_at', 'end_at') if module.params[opt] is None]
+        if missing:
+            module.fail_json(msg='managing an override needs: {0}'.format(', '.join(missing)))
+    if module.params['start_at'] is not None and start is None:
         module.fail_json(msg='start_at is not an RFC 3339 timestamp')
-    if end is None:
+    if module.params['end_at'] is not None and end is None:
         module.fail_json(msg='end_at is not an RFC 3339 timestamp')
-    if not end > start:
+    if start is not None and end is not None and not end > start:
         module.fail_json(msg='end_at must be strictly after start_at')
 
 
@@ -175,8 +176,7 @@ def main():
     params = module.params
     api = SolidPingAPI(module)
 
-    if params['state'] == 'present':
-        check_window(module)
+    check_window(module)
 
     try:
         schedule_uid = resolve_schedule_uid(api, params['schedule'])
@@ -200,8 +200,9 @@ def main():
             'endAt': params['end_at'],
             'reason': empty_to_none(params['reason']),
         }
+        # keep body as the API payload; diff uses PascalCase keys to match `before`
         predicted = {
-            'UID': current.get('UID') if current else None,
+            'UID': None,
             'ScheduleUID': schedule_uid,
             'UserUID': user_uid,
             'StartAt': params['start_at'],
@@ -209,11 +210,12 @@ def main():
             'Reason': empty_to_none(params['reason']),
         }
 
-        if current is not None and same_value(params['reason'], current.get('Reason')):
+        reason_managed = params['reason'] is not None
+        if current is not None and (not reason_managed or same_value(params['reason'], current.get('Reason'))):
             module.exit_json(changed=False, on_call_schedule_override=current)
 
         if current is None:
-            diff = dict(before={}, after=body)
+            diff = dict(before={}, after={'Reason': body['reason']})
             if module.check_mode:
                 module.exit_json(changed=True, on_call_schedule_override=predicted, diff=diff)
             override = api.request(
@@ -221,8 +223,9 @@ def main():
             module.exit_json(changed=True, on_call_schedule_override=override, diff=diff)
 
         # No PATCH: any change (here, the reason) replaces the override.
-        diff = dict(before=dict(Reason=current.get('Reason')), after=body)
+        diff = dict(before={k: current.get(k) for k in ('Reason',)}, after={'Reason': body['reason']})
         if module.check_mode:
+            predicted['UID'] = None
             module.exit_json(changed=True, on_call_schedule_override=predicted, diff=diff)
         api.delete(api.org_path('on-call-schedules', schedule_uid, 'overrides', current['UID']))
         override = api.request(
