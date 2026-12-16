@@ -16,3 +16,5 @@ action_groups:
     - check_group_info
     - status_update
     - status_update_info
+    - slo
+    - slo_info
