@@ -12,3 +12,5 @@ action_groups:
     - status_page_section_info
     - maintenance_window
     - maintenance_window_info
+    - event_feed
+    - event_feed_info
