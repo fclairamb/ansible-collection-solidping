@@ -136,6 +136,162 @@
       ansible.builtin.assert:
         that: [slug in (r.checks | map(attribute='slug'))]
 
+    # --- dependencies ---
+
+    - name: Create a parent check
+      fclairamb.solidping.check:
+        slug: "{{ slug }}-db"
+        name: Database
+        type: http
+        config:
+          url: https://www.acme.com/db
+      register: r
+
+    - name: Set a dependency (check mode)
+      fclairamb.solidping.check:
+        slug: "{{ slug }}"
+        dependencies:
+          - parent: "{{ slug }}-db"
+            kind: hard
+            description: Fails with the database
+      check_mode: true
+      diff: true
+      register: r
+    - name: Assert the dependency is predicted
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.diff.after.dependencies | length == 1
+          - r.diff.after.dependencies.0.parent == slug ~ '-db'
+
+    - name: Set a dependency
+      fclairamb.solidping.check:
+        slug: "{{ slug }}"
+        dependencies:
+          - parent: "{{ slug }}-db"
+            kind: hard
+            description: Fails with the database
+      register: r
+    - name: Assert it was added
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.check.dependencies | length == 1
+          - r.check.dependencies.0.parent == slug ~ '-db'
+          - r.check.dependencies.0.kind == 'hard'
+
+    - name: Set the same dependency again
+      fclairamb.solidping.check:
+        slug: "{{ slug }}"
+        dependencies:
+          - parent: "{{ slug }}-db"
+            kind: hard
+            description: Fails with the database
+      register: r
+    - name: Assert it is idempotent
+      ansible.builtin.assert:
+        that: [r is not changed]
+
+    - name: Change the dependency
+      fclairamb.solidping.check:
+        slug: "{{ slug }}"
+        dependencies:
+          - parent: "{{ slug }}-db"
+            kind: soft
+            description: ""
+      register: r
+    - name: Assert it was changed
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.check.dependencies.0.kind == 'soft'
+          - not (r.check.dependencies.0.description | default(''))
+
+    - name: Omitting the dependencies leaves them alone
+      fclairamb.solidping.check:
+        slug: "{{ slug }}"
+      register: r
+    - name: Assert unmanaged dependencies do not drift
+      ansible.builtin.assert:
+        that: [r is not changed]
+
+    - name: Clear the dependencies
+      fclairamb.solidping.check:
+        slug: "{{ slug }}"
+        dependencies: []
+      register: r
+    - name: Assert they were cleared
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - not (r.check.dependencies | default([]))
+
+    - name: Re-add the deleted dependency
+      fclairamb.solidping.check:
+        slug: "{{ slug }}"
+        dependencies:
+          - parent: "{{ slug }}-db"
+            kind: hard
+      register: r
+      ignore_errors: true
+    - name: Assert the re-create bug is guarded
+      ansible.builtin.assert:
+        that:
+          - r is failed
+          - "'previously deleted' in r.msg"
+          - r.status == 500
+
+    # --- notification routing (channels) ---
+
+    - name: Create a notification channel
+      fclairamb.solidping.notification_channel:
+        name: "{{ solidping_prefix }}-oncall"
+        type: webhook
+        settings:
+          url: https://acme.com/hook
+      register: ch
+
+    - name: Route the check to the channel (by name)
+      fclairamb.solidping.check:
+        slug: "{{ slug }}"
+        channels:
+          - "{{ solidping_prefix }}-oncall"
+      register: r
+    - name: Assert the routing was replaced
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.check.channels == [ch.notification_channel.uid]
+
+    - name: Route to the same channel again (by uid)
+      fclairamb.solidping.check:
+        slug: "{{ slug }}"
+        channels:
+          - "{{ ch.notification_channel.uid }}"
+      register: r
+    - name: Assert it is idempotent
+      ansible.builtin.assert:
+        that: [r is not changed]
+
+    - name: Omitting the channels leaves the routing alone
+      fclairamb.solidping.check:
+        slug: "{{ slug }}"
+      register: r
+    - name: Assert unmanaged channels do not drift
+      ansible.builtin.assert:
+        that: [r is not changed]
+
+    - name: Detach every channel
+      fclairamb.solidping.check:
+        slug: "{{ slug }}"
+        channels: []
+      register: r
+    - name: Assert the routing was cleared
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - not (r.check.channels | default([]))
+
     - name: Delete (check mode)
       fclairamb.solidping.check:
         slug: "{{ slug }}"
@@ -166,3 +322,11 @@
       loop:
         - "{{ solidping_prefix }}-website"
         - "{{ solidping_prefix }}-website-auth"
+        - "{{ solidping_prefix }}-website-db"
+    - name: Clean up the notification channel
+      fclairamb.solidping.notification_channel:
+        url: "{{ solidping_url }}"
+        org: "{{ solidping_org }}"
+        token: "{{ solidping_token }}"
+        name: "{{ solidping_prefix }}-oncall"
+        state: absent
