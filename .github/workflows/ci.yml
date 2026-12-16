@@ -108,6 +108,26 @@ jobs:
           ANSIBLE_FORCE_COLOR: "1"
         run: molecule test
 
+  # Every operation and request field of the SolidPing API is classified in api/coverage.yaml.
+  api-coverage:
+    name: API coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install pyyaml
+      # api/openapi.yaml must be the spec of SOLIDPING_VERSION. A Renovate bump PR gets it from
+      # api-spec.yml instead, so it is not checked there.
+      - name: api/openapi.yaml is the spec of SOLIDPING_VERSION
+        if: ${{ !contains(github.event.pull_request.labels.*.name, 'solidping-bump') }}
+        run: |
+          make api
+          git diff --exit-code -- api/openapi.yaml || (echo "::error::run 'make api' and commit the result" && exit 1)
+      - run: python3 scripts/api_coverage.py --gaps
+
   build:
     name: Galaxy build
     runs-on: ubuntu-latest
@@ -127,13 +147,13 @@ jobs:
       - name: The archive holds no test or CI file
         run: |
           tar -tzf fclairamb-solidping-*.tar.gz | tee files.txt
-          ! grep -E '^(\.github|specs|\.venv)/|AGENTS.md|molecule/' files.txt
+          ! grep -E '^(\.github|specs|api|scripts|\.venv)/|AGENTS.md|molecule/' files.txt
 
   # Single required status check of the `main` ruleset: green only when every job above is.
   ci:
     name: CI
     if: always()
-    needs: [sanity, units, integration, molecule, build]
+    needs: [sanity, units, integration, molecule, api-coverage, build]
     runs-on: ubuntu-latest
     steps:
       - name: Every job must have succeeded
