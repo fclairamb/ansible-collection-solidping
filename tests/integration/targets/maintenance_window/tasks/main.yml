@@ -115,3 +115,80 @@
         token: "{{ solidping_token }}"
         slug: "{{ solidping_prefix }}-db"
         state: absent
+
+- name: Maintenance window on a status page
+  module_defaults:
+    group/fclairamb.solidping.solidping:
+      url: "{{ solidping_url }}"
+      org: "{{ solidping_org }}"
+      token: "{{ solidping_token }}"
+  vars:
+    page: "{{ solidping_prefix }}-mw-page"
+    title: "{{ solidping_prefix }} published upgrade"
+  block:
+    - name: Create the status page
+      fclairamb.solidping.status_page:
+        slug: "{{ page }}"
+        name: Acme maintenance page
+      register: p
+    - name: Create the window on the page
+      fclairamb.solidping.maintenance_window:
+        title: "{{ title }}"
+        start_at: "2099-01-01T00:00:00Z"
+        end_at: "2099-01-01T02:00:00Z"
+        status_pages: ["{{ page }}"]
+        notify_subscribers: false
+      register: r
+    - name: Assert it is published
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.maintenance_window.statusPageUids == [p.status_page.uid]
+          - not r.maintenance_window.notifySubscribers
+    - name: Create it again
+      fclairamb.solidping.maintenance_window:
+        title: "{{ title }}"
+        status_pages: ["{{ p.status_page.uid }}"]
+        notify_subscribers: false
+      register: r
+    - name: Assert it is idempotent
+      ansible.builtin.assert:
+        that: [r is not changed]
+    - name: Make it internal (check mode)
+      fclairamb.solidping.maintenance_window:
+        title: "{{ title }}"
+        status_pages: []
+      check_mode: true
+      register: r
+    - name: Assert a change is predicted
+      ansible.builtin.assert:
+        that: [r is changed]
+    - name: Make it internal
+      fclairamb.solidping.maintenance_window:
+        title: "{{ title }}"
+        status_pages: []
+      register: r
+    - name: Assert it is internal
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - not (r.maintenance_window.statusPageUids | default([]))
+    - name: Make it internal again
+      fclairamb.solidping.maintenance_window:
+        title: "{{ title }}"
+        status_pages: []
+      register: r
+    - name: Assert it is idempotent
+      ansible.builtin.assert:
+        that: [r is not changed]
+  always:
+    - name: Delete the window
+      fclairamb.solidping.maintenance_window:
+        title: "{{ title }}"
+        state: absent
+      ignore_errors: true
+    - name: Delete the page
+      fclairamb.solidping.status_page:
+        slug: "{{ page }}"
+        state: absent
+      ignore_errors: true

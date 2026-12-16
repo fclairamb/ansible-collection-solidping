@@ -192,3 +192,75 @@
         name: "{{ name_only_name }}"
         state: absent
       ignore_errors: true
+
+- name: Nested check groups
+  module_defaults:
+    group/fclairamb.solidping.solidping:
+      url: "{{ solidping_url }}"
+      org: "{{ solidping_org }}"
+      token: "{{ solidping_token }}"
+  vars:
+    parent: "{{ solidping_prefix }}-parent"
+    child: "{{ solidping_prefix }}-child"
+  block:
+    - name: Create the parent
+      fclairamb.solidping.check_group:
+        slug: "{{ parent }}"
+        name: Acme parent
+      register: p
+    - name: Create the child under it
+      fclairamb.solidping.check_group:
+        slug: "{{ child }}"
+        name: Acme child
+        parent: "{{ parent }}"
+      register: r
+    - name: Assert it is nested
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.check_group.parentUid == p.check_group.uid
+    - name: Create the child again, the parent by uid
+      fclairamb.solidping.check_group:
+        slug: "{{ child }}"
+        name: Acme child
+        parent: "{{ p.check_group.uid }}"
+      register: r
+    - name: Assert it is idempotent
+      ansible.builtin.assert:
+        that: [r is not changed]
+    - name: Move it to the top level (check mode)
+      fclairamb.solidping.check_group:
+        slug: "{{ child }}"
+        parent: ""
+      check_mode: true
+      register: r
+    - name: Assert a move is predicted
+      ansible.builtin.assert:
+        that: [r is changed]
+    - name: Move it to the top level
+      fclairamb.solidping.check_group:
+        slug: "{{ child }}"
+        parent: ""
+      register: r
+    - name: Assert it moved
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - not (r.check_group.parentUid | default(''))
+    - name: Move it again
+      fclairamb.solidping.check_group:
+        slug: "{{ child }}"
+        parent: ""
+      register: r
+    - name: Assert the move is idempotent
+      ansible.builtin.assert:
+        that: [r is not changed]
+  always:
+    - name: Clean up the nested groups
+      fclairamb.solidping.check_group:
+        slug: "{{ item }}"
+        state: absent
+      ignore_errors: true
+      loop:
+        - "{{ child }}"
+        - "{{ parent }}"

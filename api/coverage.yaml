@@ -157,49 +157,26 @@ fields:
       parentCheckUid: parent
     skip:
       resolveOpenIncidents: One-shot option of an update that disables a check, not state.
-    gaps:
-      degradedEnabled: Degraded state thresholds.
-      degradedFailures: Degraded state thresholds.
-      degradedFailuresWindow: Degraded state thresholds.
-      degradedSlow: Degraded state thresholds.
-      degradedSlowWindow: Degraded state thresholds.
-      slowThresholdMs: Degraded state thresholds.
-      failQuorum: Regions that must fail before an incident opens.
-      flapBackoffFactor: Flapping protection.
-      flappingWindowSeconds: Flapping protection.
-      maxRecoveryMultiplier: Flapping protection.
-      regionPool: Candidate regions of the automatic placement.
-      regionSpread: Offset between the runs of the regions.
-      reminderIntervalSeconds: Incident reminders.
-      tracerouteOnFailure: Traceroute on failure.
   check_group:
-    gaps:
-      parentUid: Nested check groups.
+    rename:
+      parentUid: parent
   maintenance_window:
     rename:
       checkUids: checks
       checkGroupUids: check_groups
-    gaps:
-      slug: Slug of the window.
-      statusPageUids: Status pages the window is published on.
-      notifySubscribers: Mail the subscribers of those pages.
+      statusPageUids: status_pages
+    skip:
+      slug: Manifest key written by `sp apply` at creation; it cannot be updated.
   status_page:
     skip:
       checkUids: Seeds the default section at creation; sections are managed with status_page_section.
       historyDays: Deprecated in favour of historyPeriod (history_period).
-    gaps:
-      maintenancePastDays: Maintenance windows shown on the page.
-      maintenanceUpcomingDays: Maintenance windows shown on the page.
-      settings: Display settings (availability thresholds, ...).
   status_page_section:
     rename:
       checkUid: check
       checkGroupUid: check_group
     skip:
       uids: The order of the resources follows the resources list.
-    gaps:
-      autoPublish: Per-resource override of the page auto-publication.
-      settings: Section display settings.
   status_update:
     rename:
       statusPageUid: status_page

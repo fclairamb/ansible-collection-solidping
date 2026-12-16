@@ -65,6 +65,11 @@ options:
       - UID of the escalation policy member checks inherit when they have no policy of their own.
         An empty string removes the group policy.
     type: str
+  parent:
+    description:
+      - UID or slug of the group this group is nested in. An empty string moves it to the top level.
+    type: str
+    version_added: 0.2.0
 '''
 
 EXAMPLES = r'''
@@ -132,6 +137,7 @@ def main():
         description=dict(type='str'),
         sort_order=dict(type='int'),
         escalation_policy_uid=dict(type='str'),
+        parent=dict(type='str'),
     )
     argument_spec.update(solidping_argument_spec())
 
@@ -170,15 +176,23 @@ def main():
                     'delete the group and create it again with sort_order={2}'.format(
                         current.get('slug'), current.get('sortOrder'), params['sort_order']))
 
+        # The parent group, by uid or slug; an empty string is the top level.
+        parent = params['parent']
+        if parent:
+            parent = api.resolve_check_group_uid(parent)
+
         if current is None:
             if params['name'] is None:
                 module.fail_json(msg='creating a check group needs: name')
+            if parent == '':
+                parent = None
             body = {'name': params['name']}
             for key, value in (
                 ('slug', params['slug']),
                 ('description', params['description']),
                 ('sortOrder', params['sort_order']),
                 ('escalationPolicyUid', params['escalation_policy_uid']),
+                ('parentUid', parent),
             ):
                 if value is not None:
                     body[key] = value
@@ -192,6 +206,7 @@ def main():
             'name': params['name'],
             'description': params['description'],
             'escalationPolicyUid': params['escalation_policy_uid'],
+            'parentUid': parent,
         }
         if params['slug'] is not None:
             desired['slug'] = params['slug']
