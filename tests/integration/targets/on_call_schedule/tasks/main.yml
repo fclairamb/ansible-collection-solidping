@@ -1,0 +1,191 @@
+---
+- name: On-call schedule module
+  module_defaults:
+    group/fclairamb.solidping.solidping:
+      url: "{{ solidping_url }}"
+      org: "{{ solidping_org }}"
+      token: "{{ solidping_token }}"
+  vars:
+    name: "{{ solidping_prefix }} support"
+    member: test@test.com
+  block:
+    - name: Create (check mode)
+      fclairamb.solidping.on_call_schedule:
+        name: "{{ name }}"
+        description: First-line support
+        timezone: Europe/Paris
+        rotation_type: daily
+        handoff_time: "09:30"
+        start_at: "2030-01-07T09:30:00+01:00"
+        user_uids: ["{{ member }}"]
+      check_mode: true
+      register: r
+    - name: Create
+      fclairamb.solidping.on_call_schedule:
+        name: "{{ name }}"
+        description: First-line support
+        timezone: Europe/Paris
+        rotation_type: daily
+        handoff_time: "09:30"
+        start_at: "2030-01-07T09:30:00+01:00"
+        user_uids: ["{{ member }}"]
+      register: r2
+    - name: Create again (the server answers the start in UTC)
+      fclairamb.solidping.on_call_schedule:
+        name: "{{ name }}"
+        description: First-line support
+        timezone: Europe/Paris
+        rotation_type: daily
+        handoff_time: "09:30"
+        start_at: "2030-01-07T09:30:00+01:00"
+        user_uids: ["{{ member }}"]
+      register: r3
+    - name: Assert the creation
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r2 is changed
+          - r2.on_call_schedule.uid | length == 36
+          - r2.on_call_schedule.rotationType == 'daily'
+          - r2.on_call_schedule.userUids | length == 1
+          - r3 is not changed
+
+    - name: Update the handoff time and the roster (check mode)
+      fclairamb.solidping.on_call_schedule:
+        name: "{{ name }}"
+        description: First-line support
+        timezone: Europe/Paris
+        rotation_type: daily
+        handoff_time: "10:15"
+        start_at: "2030-01-07T09:30:00+01:00"
+        user_uids: ["{{ member }}"]
+      check_mode: true
+      diff: true
+      register: r
+    - name: Assert the check mode predicts the change
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.diff.after.handoffTime == '10:15'
+
+    - name: Update
+      fclairamb.solidping.on_call_schedule:
+        name: "{{ name }}"
+        description: First-line support
+        timezone: Europe/Paris
+        rotation_type: daily
+        handoff_time: "10:15"
+        start_at: "2030-01-07T09:30:00+01:00"
+        user_uids: ["{{ member }}"]
+      register: r
+    - name: Update again
+      fclairamb.solidping.on_call_schedule:
+        name: "{{ name }}"
+        description: First-line support
+        timezone: Europe/Paris
+        rotation_type: daily
+        handoff_time: "10:15"
+        start_at: "2030-01-07T09:30:00+01:00"
+        user_uids: ["{{ member }}"]
+      register: r2
+    - name: Assert the update
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.on_call_schedule.handoffTime == '10:15'
+          - r2 is not changed
+
+    - name: Clear the roster
+      fclairamb.solidping.on_call_schedule:
+        name: "{{ name }}"
+        timezone: Europe/Paris
+        rotation_type: daily
+        handoff_time: "10:15"
+        start_at: "2030-01-07T09:30:00+01:00"
+        user_uids: []
+      register: r
+    - name: Clear the roster again
+      fclairamb.solidping.on_call_schedule:
+        name: "{{ name }}"
+        timezone: Europe/Paris
+        rotation_type: daily
+        handoff_time: "10:15"
+        start_at: "2030-01-07T09:30:00+01:00"
+        user_uids: []
+      register: r2
+    - name: Assert the roster is emptied
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.on_call_schedule.userUids | default([]) | length == 0
+          - r2 is not changed
+
+    - name: Read it back
+      fclairamb.solidping.on_call_schedule_info:
+        name: "{{ name }}"
+      register: r
+    - name: Assert it reads back
+      ansible.builtin.assert:
+        that:
+          - r.on_call_schedules | length == 1
+          - r.on_call_schedules[0].rotationType == 'daily'
+          - r.on_call_schedules[0].handoffTime == '10:15'
+          - r.on_call_schedules[0].timezone == 'Europe/Paris'
+
+    - name: Record the uid
+      ansible.builtin.set_fact:
+        schedule_uid: "{{ r.on_call_schedules[0].uid }}"
+
+    - name: Switch to a weekly rotation (the schedule is replaced)
+      fclairamb.solidping.on_call_schedule:
+        uid: "{{ schedule_uid }}"
+        name: "{{ name }}"
+        timezone: Europe/Paris
+        rotation_type: weekly
+        handoff_time: "09:00"
+        handoff_weekday: 0
+        start_at: "2030-01-07T09:30:00+01:00"
+        user_uids: ["{{ member }}"]
+      register: r
+    - name: Switch back (and replaced again)
+      fclairamb.solidping.on_call_schedule:
+        uid: "{{ r.on_call_schedule.uid }}"
+        name: "{{ name }}"
+        timezone: Europe/Paris
+        rotation_type: daily
+        handoff_time: "09:00"
+        start_at: "2030-01-07T09:30:00+01:00"
+        user_uids: ["{{ member }}"]
+      register: r2
+    - name: Assert the replacement
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.on_call_schedule.uid != schedule_uid
+          - r.on_call_schedule.rotationType == 'weekly'
+          - r.on_call_schedule.handoffWeekday == 0
+          - "'rotation_type is immutable' in r.warnings[0]"
+          - r2 is changed
+          - r2.on_call_schedule.uid != r.on_call_schedule.uid
+
+    - name: Delete
+      fclairamb.solidping.on_call_schedule:
+        name: "{{ name }}"
+        state: absent
+      register: r
+    - name: Delete again
+      fclairamb.solidping.on_call_schedule:
+        name: "{{ name }}"
+        state: absent
+      register: r2
+    - name: Assert the deletion is idempotent
+      ansible.builtin.assert:
+        that: [r is changed, r2 is not changed]
+  always:
+    - name: Delete the schedule
+      fclairamb.solidping.on_call_schedule:
+        url: "{{ solidping_url }}"
+        org: "{{ solidping_org }}"
+        token: "{{ solidping_token }}"
+        name: "{{ solidping_prefix }} support"
+        state: absent

@@ -12,3 +12,5 @@ action_groups:
     - status_page_section_info
     - maintenance_window
     - maintenance_window_info
+    - on_call_schedule
+    - on_call_schedule_info
