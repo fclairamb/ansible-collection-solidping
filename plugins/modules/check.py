@@ -103,6 +103,82 @@ options:
     description:
       - UID of the escalation policy of the check. An empty string goes back to the inherited policy.
     type: str
+  degraded_enabled:
+    description:
+      - Whether the check can be in the degraded state, between up and down.
+    type: bool
+    version_added: 0.2.0
+  degraded_failures:
+    description:
+      - Failed runs, among the last O(degraded_failures_window), that make the check degraded.
+    type: int
+    version_added: 0.2.0
+  degraded_failures_window:
+    description:
+      - Number of recent runs O(degraded_failures) counts in.
+    type: int
+    version_added: 0.2.0
+  degraded_slow:
+    description:
+      - Slow runs, among the last O(degraded_slow_window), that make the check degraded.
+    type: int
+    version_added: 0.2.0
+  degraded_slow_window:
+    description:
+      - Number of recent runs O(degraded_slow) counts in.
+    type: int
+    version_added: 0.2.0
+  slow_threshold_ms:
+    description:
+      - Duration in milliseconds above which a run is slow.
+    type: int
+    version_added: 0.2.0
+  fail_quorum:
+    description:
+      - Regions that must fail before an incident opens. V(default) (the server default), V(all), V(majority),
+        or a number of regions from 1 to 100.
+    type: str
+    version_added: 0.2.0
+  flap_backoff_factor:
+    description:
+      - Factor the recovery delay grows by each time the check flaps.
+    type: int
+    version_added: 0.2.0
+  flapping_window_seconds:
+    description:
+      - Window, in seconds, in which state changes count as flapping.
+    type: int
+    version_added: 0.2.0
+  max_recovery_multiplier:
+    description:
+      - Upper bound of the recovery delay growth.
+    type: int
+    version_added: 0.2.0
+  region_pool:
+    description:
+      - Regions the automatic placement (O(placement=auto)) picks from. An empty list allows every region.
+    type: list
+    elements: str
+    version_added: 0.2.0
+  region_spread:
+    description:
+      - Offset between the runs of the regions, as V(HH:MM:SS). An empty string runs them together.
+    type: str
+    version_added: 0.2.0
+  reminder_interval_seconds:
+    description:
+      - Notify again every this many seconds while an incident stays open and unacknowledged. V(0) turns
+        reminders off, otherwise 900 to 86400. Omitted, the check keeps its value (the organization default
+        when never set).
+    type: int
+    version_added: 0.2.0
+  traceroute_on_failure:
+    description:
+      - Capture a traceroute when a network failure opens an incident. V(inherit) follows the organization
+        setting.
+    type: str
+    choices: [inherit, 'on', 'off']
+    version_added: 0.2.0
   dependencies:
     description:
       - Outgoing dependencies of the check, the checks it depends on. Only outgoing edges can be declared
@@ -251,6 +327,7 @@ from ansible_collections.fclairamb.solidping.plugins.module_utils.solidping impo
     find_one,
     mask_secrets,
     same_set,
+    same_value,
     solidping_argument_spec,
     subset_matches,
 )
@@ -274,12 +351,44 @@ def build_desired(api, params):
         'checkGroupUid': group,
         'escalationPolicyUid': params['escalation_policy_uid'],
         'config': params['config'],
+        'degradedEnabled': params['degraded_enabled'],
+        'degradedFailures': params['degraded_failures'],
+        'degradedFailuresWindow': params['degraded_failures_window'],
+        'degradedSlow': params['degraded_slow'],
+        'degradedSlowWindow': params['degraded_slow_window'],
+        'slowThresholdMs': params['slow_threshold_ms'],
+        'failQuorum': fail_quorum_value(params['fail_quorum']),
+        'flapBackoffFactor': params['flap_backoff_factor'],
+        'flappingWindowSeconds': params['flapping_window_seconds'],
+        'maxRecoveryMultiplier': params['max_recovery_multiplier'],
+        'regionPool': params['region_pool'],
+        'regionSpread': params['region_spread'],
+        'reminderIntervalSeconds': params['reminder_interval_seconds'],
+        'tracerouteOnFailure': params['traceroute_on_failure'],
     }
+
+
+def fail_quorum_value(value):
+    """The O(fail_quorum) to send: a keyword, or a number of regions."""
+    if value is None:
+        return None
+    if value.isdigit():
+        return int(value)
+    return value
+
+
+def same_quorum(desired, current):
+    """The server omits the quorum when it is the default."""
+    if current is None or current == '':
+        current = 'default'
+    return same_value(desired, current)
 
 
 COMPARATORS = {
     'config': subset_matches,
     'regions': same_set,
+    'regionPool': same_set,
+    'failQuorum': same_quorum,
 }
 
 
@@ -455,6 +564,20 @@ def main():
         labels=dict(type='dict'),
         check_group=dict(type='str'),
         escalation_policy_uid=dict(type='str'),
+        degraded_enabled=dict(type='bool'),
+        degraded_failures=dict(type='int'),
+        degraded_failures_window=dict(type='int'),
+        degraded_slow=dict(type='int'),
+        degraded_slow_window=dict(type='int'),
+        slow_threshold_ms=dict(type='int'),
+        fail_quorum=dict(type='str'),
+        flap_backoff_factor=dict(type='int'),
+        flapping_window_seconds=dict(type='int'),
+        max_recovery_multiplier=dict(type='int'),
+        region_pool=dict(type='list', elements='str'),
+        region_spread=dict(type='str'),
+        reminder_interval_seconds=dict(type='int'),
+        traceroute_on_failure=dict(type='str', choices=['inherit', 'on', 'off']),
         dependencies=dict(type='list', elements='dict', no_log=False),
         channels=dict(type='list', elements='str', no_log=False),
     )

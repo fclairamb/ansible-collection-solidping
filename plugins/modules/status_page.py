@@ -87,6 +87,26 @@ options:
       - The server stores the opposite value (V(hidden)); Omitted leaves the server value untouched.
     type: bool
     version_added: 0.2.0
+  maintenance_past_days:
+    description:
+      - How many days the page keeps showing a maintenance window after it ended, 0 to 90.
+    type: int
+    version_added: 0.2.0
+  maintenance_upcoming_days:
+    description:
+      - How many days ahead the page announces a maintenance window, 0 to 90.
+    type: int
+    version_added: 0.2.0
+  settings:
+    description:
+      - Display settings, by section. Each section given replaces that section on the server; the
+        sections left out are untouched.
+      - 'V(availability) holds the thresholds of the availability bars, for example
+        C({"thresholdUp": 99.9, "thresholdDegraded": 99, "excludeMaintenance": true}). V(theme) holds the
+        colors of the page.'
+      - The V(subscriptions) section is what O(show_subscriptions) writes. Set one or the other.
+    type: dict
+    version_added: 0.2.0
   refresh_interval_seconds:
     description:
       - How often the public page refreshes itself, in seconds. V(0) turns the auto-refresh off.
@@ -178,6 +198,7 @@ from ansible_collections.fclairamb.solidping.plugins.module_utils.solidping impo
     changed_fields,
     diff_of,
     fail_api,
+    same_value,
     solidping_argument_spec,
 )
 
@@ -199,7 +220,29 @@ FIELDS = (
     ('hide_branding', 'hideBranding'),
     ('custom_css', 'customCss'),
     ('custom_domain', 'customDomain'),
+    ('maintenance_past_days', 'maintenancePastDays'),
+    ('maintenance_upcoming_days', 'maintenanceUpcomingDays'),
 )
+
+
+def desired_settings(module, params):
+    """The sections of `settings` the task writes, `show_subscriptions` included."""
+    settings = dict(params['settings'] or {})
+    if params['show_subscriptions'] is not None:
+        if 'subscriptions' in settings:
+            module.fail_json(msg='set show_subscriptions or settings.subscriptions, not both')
+        settings['subscriptions'] = {'hidden': not params['show_subscriptions']}
+    return settings
+
+
+def same_settings_section(name, desired, current):
+    """A section of `settings` is replaced as a whole: compare it whole.
+
+    The subscriptions section is the exception: only its `hidden` flag is compared.
+    """
+    if name == 'subscriptions' and isinstance(desired, dict) and list(desired) == ['hidden']:
+        return bool(desired['hidden']) == bool((current or {}).get('hidden'))
+    return same_value(desired, current)
 
 
 def remove_seeded_sections(module, api, page_uid):
@@ -245,6 +288,9 @@ def main():
         hide_branding=dict(type='bool'),
         custom_css=dict(type='str'),
         custom_domain=dict(type='str'),
+        maintenance_past_days=dict(type='int'),
+        maintenance_upcoming_days=dict(type='int'),
+        settings=dict(type='dict'),
     )
     argument_spec.update(solidping_argument_spec())
 
@@ -271,6 +317,7 @@ def main():
                              diff=dict(before=dict(slug=current.get('slug'), name=current.get('name')), after={}))
 
         desired = dict((api_key, params[opt]) for opt, api_key in FIELDS)
+        settings = desired_settings(module, params)
 
         if current is None:
             if params['name'] is None:
@@ -280,8 +327,8 @@ def main():
             enabled = body.pop('enabled', None)
             if params['password'] is not None:
                 body['password'] = params['password']
-            if params['show_subscriptions'] is not None:
-                body['settings'] = {'subscriptions': {'hidden': not params['show_subscriptions']}}
+            if settings:
+                body['settings'] = settings
             if params['refresh_interval_seconds'] is not None:
                 body['refreshIntervalSeconds'] = params['refresh_interval_seconds']
             diff = dict(before={}, after=dict((k, v) for k, v in body.items() if k != 'password'))
@@ -299,10 +346,11 @@ def main():
         # The server stores the subscription widget as the opposite of `show_subscriptions`,
         # in the `subscriptions` section of `settings`; patching only that section leaves the
         # other sections (branding, theme, availability) untouched.
-        if params['show_subscriptions'] is not None:
-            subscriptions = (current.get('settings') or {}).get('subscriptions') or {}
-            if params['show_subscriptions'] != (not subscriptions.get('hidden')):
-                changes['settings'] = {'subscriptions': {'hidden': not params['show_subscriptions']}}
+        current_settings = current.get('settings') or {}
+        settings_changes = dict((name, section) for name, section in settings.items()
+                                if not same_settings_section(name, section, current_settings.get(name)))
+        if settings_changes:
+            changes['settings'] = settings_changes
         # `0` (off) is a valid value and must be sent explicitly; omitted means untouched.
         if params['refresh_interval_seconds'] is not None and \
                 params['refresh_interval_seconds'] != current.get('refreshIntervalSeconds'):

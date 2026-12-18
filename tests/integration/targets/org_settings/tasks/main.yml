@@ -1,0 +1,126 @@
+---
+- name: Organization settings and default regions modules
+  module_defaults:
+    group/fclairamb.solidping.solidping:
+      url: "{{ solidping_url }}"
+      org: "{{ solidping_org }}"
+      token: "{{ solidping_token }}"
+  vars:
+    settings: &settings
+      registration_email_pattern: ".*@acme\\.com$"
+      session_max_duration_seconds: 86400
+      traceroute_on_failure: false
+      availability_exclude_maintenance: false
+      reminder_interval_seconds: 3600
+      status_page_allowed_embed_origins:
+        - https://intranet.acme.com
+        - https://*.acme.com
+      require_two_factor: false
+  block:
+    - name: Change the settings (check mode)
+      fclairamb.solidping.org_settings: *settings
+      check_mode: true
+      register: r
+    - name: Assert a change is predicted
+      ansible.builtin.assert:
+        that: [r is changed]
+    - name: Change the settings
+      fclairamb.solidping.org_settings: *settings
+      register: r
+    - name: Assert they changed
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.settings.registrationEmailPattern == '.*@acme\\.com$'
+          - r.settings.sessionMaxDurationSeconds == 86400
+          - not r.settings.tracerouteOnFailure
+          - r.settings.reminderIntervalSeconds == 3600
+          - r.settings.statusPageAllowedEmbedOrigins | length == 2
+    - name: Change them again, the origins in another order
+      fclairamb.solidping.org_settings:
+        registration_email_pattern: ".*@acme\\.com$"
+        session_max_duration_seconds: 86400
+        traceroute_on_failure: false
+        availability_exclude_maintenance: false
+        reminder_interval_seconds: 3600
+        status_page_allowed_embed_origins:
+          - https://*.acme.com
+          - https://intranet.acme.com
+        require_two_factor: false
+      register: r
+    - name: Assert it is idempotent
+      ansible.builtin.assert:
+        that: [r is not changed]
+
+    - name: List the regions
+      ansible.builtin.uri:
+        url: "{{ solidping_url }}/api/v1/orgs/{{ solidping_org }}/regions"
+        headers:
+          Authorization: "Bearer {{ solidping_token }}"
+      register: regions
+    - name: Keep a cloud region
+      ansible.builtin.set_fact:
+        region: "{{ (regions.json.data | map(attribute='slug') | reject('match', '@') | list)[0] }}"
+    - name: Set the default regions (check mode)
+      fclairamb.solidping.org_default_regions:
+        regions: ["{{ region }}"]
+      check_mode: true
+      register: r
+    - name: Assert a change is predicted
+      ansible.builtin.assert:
+        that: [r is changed]
+    - name: Set the default regions
+      fclairamb.solidping.org_default_regions:
+        regions: ["{{ region }}"]
+      register: r
+    - name: Assert they are set
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.default_regions.regions == [region]
+    - name: Set them again
+      fclairamb.solidping.org_default_regions:
+        regions: ["{{ region }}"]
+      register: r
+    - name: Assert it is idempotent
+      ansible.builtin.assert:
+        that: [r is not changed]
+    - name: Go back to the inherited default
+      fclairamb.solidping.org_default_regions:
+        state: absent
+      register: r
+    - name: Assert they are cleared
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - not r.default_regions.regions
+    - name: Clear them again
+      fclairamb.solidping.org_default_regions:
+        state: absent
+      register: r
+    - name: Assert it is idempotent
+      ansible.builtin.assert:
+        that: [r is not changed]
+  always:
+    - name: Put the settings back to the defaults of a new organization
+      fclairamb.solidping.org_settings:
+        registration_email_pattern: ""
+        session_max_duration_seconds: 0
+        traceroute_on_failure: true
+        availability_exclude_maintenance: true
+        reminder_interval_seconds: 0
+        status_page_allowed_embed_origins: []
+      register: r
+    - name: Assert the reset is idempotent
+      fclairamb.solidping.org_settings:
+        registration_email_pattern: ""
+        session_max_duration_seconds: 0
+        traceroute_on_failure: true
+        availability_exclude_maintenance: true
+        reminder_interval_seconds: 0
+        status_page_allowed_embed_origins: []
+      register: r
+      failed_when: r is changed
+    - name: Clear the default regions
+      fclairamb.solidping.org_default_regions:
+        state: absent

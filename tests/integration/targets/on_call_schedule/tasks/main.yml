@@ -296,3 +296,109 @@
         token: "{{ solidping_token }}"
         name: "{{ solidping_prefix }} support"
         state: absent
+
+- name: On-call schedule iCal feed
+  module_defaults:
+    group/fclairamb.solidping.solidping:
+      url: "{{ solidping_url }}"
+      org: "{{ solidping_org }}"
+      token: "{{ solidping_token }}"
+  vars:
+    name: "{{ solidping_prefix }} calendar"
+    schedule: &schedule
+      name: "{{ solidping_prefix }} calendar"
+      timezone: UTC
+      rotation_type: daily
+      handoff_time: "09:00"
+      start_at: "2030-01-07T09:00:00Z"
+      user_uids: [test@test.com]
+  block:
+    - name: Create the schedule with its feed (check mode)
+      fclairamb.solidping.on_call_schedule:
+        <<: *schedule
+        ical_enabled: true
+      check_mode: true
+      register: r
+    - name: Assert the feed is predicted
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.on_call_schedule.icalEnabled
+    - name: Create the schedule with its feed
+      fclairamb.solidping.on_call_schedule:
+        <<: *schedule
+        ical_enabled: true
+      register: r
+    - name: Assert the feed is on
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.on_call_schedule.icalEnabled
+          - r.on_call_schedule.icalFeedUrl is search('/feed\\.ics$')
+    - name: Fetch the feed
+      ansible.builtin.uri:
+        url: "{{ r.on_call_schedule.icalFeedUrl }}"
+        return_content: true
+      register: feed
+    - name: Assert it is a calendar
+      ansible.builtin.assert:
+        that: ["'BEGIN:VCALENDAR' in feed.content"]
+    - name: Keep the first URL
+      ansible.builtin.set_fact:
+        first_url: "{{ r.on_call_schedule.icalFeedUrl }}"
+    - name: Create it again
+      fclairamb.solidping.on_call_schedule:
+        <<: *schedule
+        ical_enabled: true
+      register: r
+    - name: Assert it is idempotent
+      ansible.builtin.assert:
+        that: [r is not changed]
+    - name: Rotate the feed
+      fclairamb.solidping.on_call_schedule:
+        <<: *schedule
+        ical_enabled: true
+        ical_rotate: true
+      register: r
+    - name: Assert it has a new URL
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.on_call_schedule.icalFeedUrl != first_url
+    - name: Fetch the old URL
+      ansible.builtin.uri:
+        url: "{{ first_url }}"
+        status_code: 410
+    - name: Turn the feed off (check mode)
+      fclairamb.solidping.on_call_schedule:
+        <<: *schedule
+        ical_enabled: false
+      check_mode: true
+      register: r
+    - name: Assert it is predicted
+      ansible.builtin.assert:
+        that: [r is changed]
+    - name: Turn the feed off
+      fclairamb.solidping.on_call_schedule:
+        <<: *schedule
+        ical_enabled: false
+      register: r
+    - name: Assert it is off
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - not r.on_call_schedule.icalEnabled
+    - name: Turn it off again
+      fclairamb.solidping.on_call_schedule:
+        <<: *schedule
+        ical_enabled: false
+      register: r
+    - name: Assert it is idempotent
+      ansible.builtin.assert:
+        that: [r is not changed]
+  always:
+    - name: Delete the schedule
+      fclairamb.solidping.on_call_schedule:
+        name: "{{ name }}"
+        state: absent
+      ignore_errors: true

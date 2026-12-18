@@ -86,6 +86,19 @@ options:
       explanation:
         description: Help text shown next to the component.
         type: str
+      auto_publish:
+        description:
+          - Whether incidents of this component are published on the page automatically, overriding the
+            O(fclairamb.solidping.status_page#module:auto_publish) of the page. Omitted, the component keeps
+            its value.
+        type: bool
+        version_added: 0.2.0
+  settings:
+    description:
+      - 'Display settings of the section, such as C({"columns": 2, "collapsedByDefault": true}). Only the keys
+        written in the task are compared and changed.'
+    type: dict
+    version_added: 0.2.0
 '''
 
 EXAMPLES = r'''
@@ -141,6 +154,7 @@ from ansible_collections.fclairamb.solidping.plugins.module_utils.solidping impo
     find_one,
     same_value,
     solidping_argument_spec,
+    subset_matches,
 )
 
 
@@ -186,6 +200,7 @@ def desired_resources(api, resources):
             item['checkGroupUid'] = api.resolve_check_group_uid(res['check_group'])
         item['publicName'] = res.get('public_name') or ''
         item['explanation'] = res.get('explanation') or ''
+        item['autoPublish'] = res.get('auto_publish')
         out.append(item)
     return out
 
@@ -198,16 +213,17 @@ def apply_resources(api, page_uid, section_uid, desired):
         existing = by_key.pop(resource_key(want), None)
         path = api.org_path('status-pages', page_uid, 'sections', section_uid, 'resources')
         if existing is None:
-            body = dict((k, v) for k, v in want.items() if v)
+            body = dict((k, v) for k, v in want.items() if v or k == 'autoPublish' and v is not None)
             created = api.request('POST', path, body)
             order.append(created['uid'])
             continue
         order.append(existing['uid'])
-        if not (same_value(want['publicName'], existing.get('publicName')) and
-                same_value(want['explanation'], existing.get('explanation'))):
+        if not same_resource(want, existing):
+            patch = {'publicName': want['publicName'], 'explanation': want['explanation']}
+            if want.get('autoPublish') is not None:
+                patch['autoPublish'] = want['autoPublish']
             api.request('PATCH', api.org_path('status-pages', page_uid, 'sections', section_uid, 'resources',
-                                              existing['uid']),
-                        {'publicName': want['publicName'], 'explanation': want['explanation']})
+                                              existing['uid']), patch)
     for stale in by_key.values():
         api.delete(api.org_path('status-pages', page_uid, 'sections', section_uid, 'resources', stale['uid']))
     final = [r['uid'] for r in curated(api, page_uid, section_uid)]
@@ -222,15 +238,22 @@ def resources_differ(current, desired):
     for have, want in zip(current, desired):
         if resource_key(have) != resource_key(want):
             return True
-        if not (same_value(want['publicName'], have.get('publicName')) and
-                same_value(want['explanation'], have.get('explanation'))):
+        if not same_resource(want, have):
             return True
     return False
 
 
+def same_resource(want, have):
+    """Whether a curated component already reads as wanted (auto_publish only when set)."""
+    if want.get('autoPublish') is not None and want['autoPublish'] != have.get('autoPublish'):
+        return False
+    return same_value(want['publicName'], have.get('publicName')) and \
+        same_value(want['explanation'], have.get('explanation'))
+
+
 def summarize(resources):
-    keep = ('checkUid', 'checkGroupUid', 'publicName', 'explanation')
-    return [dict((k, r.get(k)) for k in keep if r.get(k)) for r in resources]
+    keep = ('checkUid', 'checkGroupUid', 'publicName', 'explanation', 'autoPublish')
+    return [dict((k, r.get(k)) for k in keep if r.get(k) not in (None, '')) for r in resources]
 
 
 def main():
@@ -239,6 +262,7 @@ def main():
         check_group=dict(type='str'),
         public_name=dict(type='str'),
         explanation=dict(type='str'),
+        auto_publish=dict(type='bool'),
     )
     argument_spec = dict(
         state=dict(type='str', default='present', choices=['present', 'absent']),
@@ -255,6 +279,7 @@ def main():
         resources=dict(type='list', elements='dict', options=resource_spec,
                        mutually_exclusive=[('check', 'check_group')],
                        required_one_of=[('check', 'check_group')]),
+        settings=dict(type='dict'),
     )
     argument_spec.update(solidping_argument_spec())
 
@@ -287,6 +312,7 @@ def main():
             'slug': params['slug'],
             'position': params['position'],
             'selector': selector,
+            'settings': params['settings'],
         }
 
         if current is None:
@@ -307,7 +333,7 @@ def main():
             section['resources'] = curated(api, page_uid, section['uid'])
             module.exit_json(changed=True, status_page_section=section, diff=diff)
 
-        changes = changed_fields(current, desired, {'selector': same_value})
+        changes = changed_fields(current, desired, {'selector': same_value, 'settings': subset_matches})
         if 'selector' in changes and changes['selector'] == {}:
             changes['selector'] = None
 

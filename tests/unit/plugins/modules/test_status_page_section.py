@@ -60,6 +60,13 @@ def test_resources_differ():
     assert section.resources_differ(current, [])
 
 
+def test_resources_differ_on_auto_publish_only_when_set():
+    current = [{'uid': '1', 'checkUid': 'a', 'publicName': 'A', 'autoPublish': False, 'position': 1}]
+    assert not section.resources_differ(current, [dict(want('a', 'A'), autoPublish=None)])
+    assert not section.resources_differ(current, [dict(want('a', 'A'), autoPublish=False)])
+    assert section.resources_differ(current, [dict(want('a', 'A'), autoPublish=True)])
+
+
 def test_selector_resources_are_ignored():
     api = FakeAPI([
         {'uid': '1', 'checkUid': 'a', 'position': 1, 'managedBySelector': True},

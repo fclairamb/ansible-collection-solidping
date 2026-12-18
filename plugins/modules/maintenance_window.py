@@ -71,6 +71,18 @@ options:
       - When omitted, the check groups of the window are left as they are.
     type: list
     elements: str
+  status_pages:
+    description:
+      - UIDs or slugs of the status pages the window is announced on. An empty list keeps it internal.
+      - When omitted, the status pages of the window are left as they are.
+    type: list
+    elements: str
+    version_added: 0.2.0
+  notify_subscribers:
+    description:
+      - Email the subscribers of O(status_pages) about the window.
+    type: bool
+    version_added: 0.2.0
 '''
 
 EXAMPLES = r'''
@@ -148,6 +160,8 @@ def main():
         recurrence_end=dict(type='str'),
         checks=dict(type='list', elements='str'),
         check_groups=dict(type='list', elements='str'),
+        status_pages=dict(type='list', elements='str'),
+        notify_subscribers=dict(type='bool'),
     )
     argument_spec.update(solidping_argument_spec())
 
@@ -179,7 +193,13 @@ def main():
         if params['check_groups'] is not None:
             groups = [api.resolve_check_group_uid(ref) for ref in params['check_groups']]
 
+        pages = None
+        if params['status_pages'] is not None:
+            pages = [api.resolve_status_page(ref)['uid'] for ref in params['status_pages']]
+
         desired = {
+            'statusPageUids': pages,
+            'notifySubscribers': params['notify_subscribers'],
             'title': params['title'],
             'description': params['description'],
             'startAt': params['start_at'],
@@ -192,7 +212,7 @@ def main():
             missing = [opt for opt in ('title', 'start_at', 'end_at') if params[opt] is None]
             if missing:
                 module.fail_json(msg='creating a maintenance window needs: {0}'.format(', '.join(missing)))
-            body = dict((k, v) for k, v in desired.items() if v not in (None, ''))
+            body = dict((k, v) for k, v in desired.items() if v not in (None, '', []))
             body.setdefault('recurrence', 'none')
             after = dict(body, checks=checks or [], checkGroups=groups or [])
             diff = dict(before={}, after=after)
@@ -212,6 +232,7 @@ def main():
             'startAt': same_timestamp,
             'endAt': same_timestamp,
             'recurrenceEnd': same_timestamp,
+            'statusPageUids': same_set,
         })
         # An explicit null clears these (an empty string is refused).
         for key in ('description', 'recurrenceEnd'):

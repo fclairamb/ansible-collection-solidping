@@ -305,3 +305,169 @@
         token: "{{ solidping_token }}"
         slug: "{{ solidping_prefix }}-shown"
         state: absent
+
+- name: Status page display settings
+  module_defaults:
+    group/fclairamb.solidping.solidping:
+      url: "{{ solidping_url }}"
+      org: "{{ solidping_org }}"
+      token: "{{ solidping_token }}"
+  vars:
+    page: "{{ solidping_prefix }}-display"
+    check: "{{ solidping_prefix }}-display-check"
+    display: &display
+      slug: "{{ solidping_prefix }}-display"
+      name: Acme display
+      maintenance_past_days: 3
+      maintenance_upcoming_days: 14
+      show_subscriptions: false
+      settings:
+        availability:
+          thresholdUp: 99.9
+          thresholdDegraded: 99
+  block:
+    - name: Create the page
+      fclairamb.solidping.status_page: *display
+      register: r
+    - name: Assert the settings were written
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.status_page.maintenancePastDays == 3
+          - r.status_page.maintenanceUpcomingDays == 14
+          - r.status_page.settings.availability.thresholdUp == 99.9
+          - r.status_page.settings.subscriptions.hidden
+    - name: Create it again
+      fclairamb.solidping.status_page: *display
+      register: r
+    - name: Assert it is idempotent
+      ansible.builtin.assert:
+        that: [r is not changed]
+    - name: Change the thresholds (check mode)
+      fclairamb.solidping.status_page:
+        slug: "{{ page }}"
+        settings:
+          availability:
+            thresholdUp: 99.5
+      check_mode: true
+      register: r
+    - name: Assert a change is predicted
+      ansible.builtin.assert:
+        that: [r is changed]
+    - name: Change the thresholds
+      fclairamb.solidping.status_page:
+        slug: "{{ page }}"
+        maintenance_past_days: 0
+        settings:
+          availability:
+            thresholdUp: 99.5
+      register: r
+    - name: Assert the section was replaced and the others kept
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.status_page.maintenancePastDays == 0
+          - r.status_page.settings.availability.thresholdUp == 99.5
+          - r.status_page.settings.availability.thresholdDegraded is not defined
+          - r.status_page.settings.subscriptions.hidden
+    - name: Change them again
+      fclairamb.solidping.status_page:
+        slug: "{{ page }}"
+        maintenance_past_days: 0
+        settings:
+          availability:
+            thresholdUp: 99.5
+      register: r
+    - name: Assert it is idempotent
+      ansible.builtin.assert:
+        that: [r is not changed]
+
+    - name: Create a check
+      fclairamb.solidping.check:
+        slug: "{{ check }}"
+        type: heartbeat
+        config: {}
+    - name: Create a section with settings and a component that does not auto-publish
+      fclairamb.solidping.status_page_section:
+        status_page: "{{ page }}"
+        name: Display
+        settings:
+          columns: 2
+        resources:
+          - check: "{{ check }}"
+            auto_publish: false
+      register: r
+    - name: Assert the section was created
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.status_page_section.settings.columns == 2
+          - r.status_page_section.resources[0].autoPublish == false
+    - name: Create it again
+      fclairamb.solidping.status_page_section:
+        status_page: "{{ page }}"
+        name: Display
+        settings:
+          columns: 2
+        resources:
+          - check: "{{ check }}"
+            auto_publish: false
+      register: r
+    - name: Assert it is idempotent
+      ansible.builtin.assert:
+        that: [r is not changed]
+    - name: Collapse it and let the component auto-publish (check mode)
+      fclairamb.solidping.status_page_section:
+        status_page: "{{ page }}"
+        name: Display
+        settings:
+          collapsedByDefault: true
+        resources:
+          - check: "{{ check }}"
+            auto_publish: true
+      check_mode: true
+      register: r
+    - name: Assert a change is predicted
+      ansible.builtin.assert:
+        that: [r is changed]
+    - name: Collapse it and let the component auto-publish
+      fclairamb.solidping.status_page_section:
+        status_page: "{{ page }}"
+        name: Display
+        settings:
+          collapsedByDefault: true
+        resources:
+          - check: "{{ check }}"
+            auto_publish: true
+      register: r
+    - name: Assert it changed and kept its columns
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.status_page_section.settings.columns == 2
+          - r.status_page_section.settings.collapsedByDefault
+          - r.status_page_section.resources[0].autoPublish
+    - name: Collapse it again
+      fclairamb.solidping.status_page_section:
+        status_page: "{{ page }}"
+        name: Display
+        settings:
+          collapsedByDefault: true
+        resources:
+          - check: "{{ check }}"
+            auto_publish: true
+      register: r
+    - name: Assert it is idempotent
+      ansible.builtin.assert:
+        that: [r is not changed]
+  always:
+    - name: Delete the page
+      fclairamb.solidping.status_page:
+        slug: "{{ page }}"
+        state: absent
+      ignore_errors: true
+    - name: Delete the check
+      fclairamb.solidping.check:
+        slug: "{{ check }}"
+        state: absent
+      ignore_errors: true

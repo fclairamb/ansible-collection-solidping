@@ -330,3 +330,119 @@
         token: "{{ solidping_token }}"
         name: "{{ solidping_prefix }}-oncall"
         state: absent
+
+- name: Check behaviour options
+  module_defaults:
+    group/fclairamb.solidping.solidping:
+      url: "{{ solidping_url }}"
+      org: "{{ solidping_org }}"
+      token: "{{ solidping_token }}"
+  vars:
+    slug: "{{ solidping_prefix }}-behaviour"
+  block:
+    - name: List the regions
+      ansible.builtin.uri:
+        url: "{{ solidping_url }}/api/v1/orgs/{{ solidping_org }}/regions"
+        headers:
+          Authorization: "Bearer {{ solidping_token }}"
+      register: regions
+    - name: Keep a cloud region
+      ansible.builtin.set_fact:
+        region: "{{ (regions.json.data | map(attribute='slug') | reject('match', '@') | list)[0] }}"
+    - name: Define the check
+      ansible.builtin.set_fact:
+        behaviour:
+          slug: "{{ slug }}"
+          type: http
+          config:
+            url: https://www.acme.com
+          degraded_enabled: true
+          degraded_failures: 2
+          degraded_failures_window: 5
+          degraded_slow: 3
+          degraded_slow_window: 6
+          slow_threshold_ms: 1500
+          fail_quorum: majority
+          flap_backoff_factor: 3
+          flapping_window_seconds: 1800
+          max_recovery_multiplier: 6
+          placement: auto
+          region_pool: ["{{ region }}"]
+          region_spread: "00:00:10"
+          reminder_interval_seconds: 3600
+          traceroute_on_failure: "on"
+
+    - name: Create
+      fclairamb.solidping.check: "{{ behaviour }}"
+      register: r
+    - name: Assert the options were written
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.check.degradedEnabled
+          - r.check.degradedFailures == 2
+          - r.check.slowThresholdMs == 1500
+          - r.check.failQuorum == 'majority'
+          - r.check.regionPool == [region]
+          - r.check.regionSpread == '00:00:10'
+          - r.check.reminderIntervalSeconds == 3600
+          - r.check.tracerouteOnFailure == 'on'
+
+    - name: Create again
+      fclairamb.solidping.check: "{{ behaviour }}"
+      register: r
+    - name: Assert it is idempotent
+      ansible.builtin.assert:
+        that: [r is not changed]
+
+    - name: Update (check mode)
+      fclairamb.solidping.check:
+        slug: "{{ slug }}"
+        fail_quorum: "2"
+        region_pool: []
+        region_spread: ""
+        reminder_interval_seconds: 0
+        traceroute_on_failure: inherit
+      check_mode: true
+      register: r
+    - name: Assert an update is predicted
+      ansible.builtin.assert:
+        that: [r is changed]
+
+    - name: Update
+      fclairamb.solidping.check:
+        slug: "{{ slug }}"
+        fail_quorum: "2"
+        region_pool: []
+        region_spread: ""
+        reminder_interval_seconds: 0
+        traceroute_on_failure: inherit
+      register: r
+    - name: Assert it was updated
+      ansible.builtin.assert:
+        that:
+          - r is changed
+          - r.check.failQuorum | string == '2'
+          - not (r.check.regionPool | default([]))
+          - not (r.check.regionSpread | default(''))
+          - r.check.reminderIntervalSeconds == 0
+          - r.check.tracerouteOnFailure == 'inherit'
+
+    - name: Update again
+      fclairamb.solidping.check:
+        slug: "{{ slug }}"
+        fail_quorum: "2"
+        region_pool: []
+        region_spread: ""
+        reminder_interval_seconds: 0
+        traceroute_on_failure: inherit
+      register: r
+    - name: Assert the update is idempotent
+      ansible.builtin.assert:
+        that: [r is not changed]
+  always:
+    - name: Delete the check
+      fclairamb.solidping.check:
+        slug: "{{ slug }}"
+        state: absent
+      ignore_errors: true
